@@ -20,7 +20,7 @@ check of the memory predicts those failures better than an LLM judge.
 ## The gap (three research lines that each miss part of it)
 1. **Conversational Text-to-SQL is short.** SParC, CoSQL, CHASE and MMSQL average **2.9–5.4 turns**
    (✅ measured: SParC 2.85, CoSQL 3.44, CoSQL full dialogs 5.18, MMSQL 5.42). Almost no dependency
-   reaches back 10+ turns (✅ 0–0.1%), and topic returns are essentially absent (✅ 0–0.06 per dialogue).
+   reaches back 10+ turns (✅ 0% in all four), and topic returns are essentially absent (✅ 0–0.06 per dialogue).
    The newer interactive benchmarks (BIRD-Interact, DySQL-Bench, TIDE-Bench) study clarification, intent
    drift and CRUD, not long-horizon state 📚. EnterpriseMem-Bench studies memory, but its sessions are
    about 4.7 turns over 3 domains 📚.
@@ -81,14 +81,16 @@ gold **state** (which constraints are in force and where each was introduced).
 | | SParC | CoSQL | CoSQL (full) | MMSQL | **LoCoSQL v0** |
 |---|---|---|---|---|---|
 | turns / dialogue | 2.85 | 3.44 | 5.18 | 5.42 | **32.8** |
-| context-dependent SQL turns | 47.5% | 36.5% | 37.9% | 36.1% | **71.4%** |
-| dependencies ≥ 5 turns back | 0% | 1.4% | 2.4% | 6.3% | **21.1%** |
-| dependencies ≥ 10 turns back | 0% | 0% | 0.1% | 0% | **4.0%** |
-| max dependency distance | 3 | 7 | 12 | 7 | **47** |
+| context-dependent SQL turns | 47.0% | 32.3% | 34.1% | 29.2% | **69.7%** |
+| dependencies ≥ 5 turns back | 0% | 1.4% | 1.5% | 1.1% | **17.6%** |
+| dependencies ≥ 10 turns back | 0% | 0% | 0% | 0% | **2.1%** |
+| max dependency distance | 3 | 7 | 9 | 6 | **48** |
 | topic returns / dialogue | 0 | 0.03 | 0.03 | 0.06 | **1.03** |
 | mean return distance | – | 2.1 | 2.5 | 2.8 | **13.5** |
 | gold empty result | 4.7% | 1.8% | 2.5% | 3.3% | **62.4% (fixed in v1)** |
 | JOIN % | 37.7 | 30.8 | 33.2 | 27.1 | **10.4 (v1 targets ~30)** |
+
+(Inheritance is thread-scoped: an atom counts as inherited only if the thread's previous SQL turn holds it.)
 
 The v1 generator's planner alone yields a mean return distance of about 14 turns, with 91% of returns
 8 or more turns back (✅ measured on 300 planned sessions).

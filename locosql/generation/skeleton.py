@@ -69,7 +69,7 @@ class Skeleton:
 
 
 # --------------------------------------------------------------------------------------
-def usable_tables(db: Database, min_rows: int = 5, min_cols: int = 3) -> list[str]:
+def usable_tables(db: Database, min_rows: int = 15, min_cols: int = 3) -> list[str]:
     return [n for n, t in db.tables.items() if t.row_count >= min_rows and len(t.columns) >= min_cols]
 
 

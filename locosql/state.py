@@ -3,10 +3,12 @@
 Given the gold SQL of each turn (``None`` for non-SQL turns such as chitchat), we derive:
 
 * **state atoms** ``S_t``: canonical atoms of the turn's SQL (see :mod:`locosql.atoms`).
-* **inherited atoms**: non-table atoms of ``S_t`` that already occurred in an earlier turn's state.
-* **origin** of an inherited atom ``a``: the first turn of the most recent uninterrupted run of SQL turns
-  whose state contains ``a`` (non-SQL turns do not break a run). This approximates the turn where the
-  user last introduced ``a``.
+* **inherited atoms**: non-table atoms of ``S_t`` that are also in the state of the previous SQL turn of
+  the same thread (for a topic return: the last turn of the re-entered thread). Atoms that merely
+  re-occur after a gap (e.g. a new ``COUNT(*)``) are not inherited.
+* **origin** of an inherited atom ``a``: the first turn of the uninterrupted run of the thread's SQL turns
+  whose state contains ``a`` (non-SQL turns and other threads do not break a run). This approximates the
+  turn where the user introduced ``a``.
 * **dependency distance** ``t - origin``: how far back in the dialogue (in turns, chitchat included)
   the information needed for ``a`` was given.
 * **restated**: the atom's literals (or, for literal-free atoms, its column names) appear in the current
@@ -37,7 +39,7 @@ class TurnState:
     tables: frozenset[str] = frozenset()
     inherited: dict[str, int] = field(default_factory=dict)   # atom -> origin turn
     required: dict[str, int] = field(default_factory=dict)    # atom -> origin turn
-    lookback: int = 0                                          # t - most recent earlier turn holding any required atom
+    lookback: int = 0                                          # t - the thread's previous SQL turn
     thread: int = -1
     switch: bool = False
     is_return: bool = False
@@ -97,24 +99,7 @@ def analyze(utterances: list[str], sqls: list[str | None], schema: Schema | None
         st = TurnState(t, is_sql=True, atoms=atoms or set(), parsed=atoms is not None)
         st.tables = frozenset(a[6:] for a in st.atoms if a.startswith("table:"))
 
-        # ---- inheritance + origin ---------------------------------------------------
-        for a in st.atoms:
-            if kind(a) == "table" or a in TRIVIAL:
-                continue
-            idx = [i for i, h in enumerate(history) if a in h.atoms]
-            if not idx:
-                continue
-            j = idx[-1]
-            while j - 1 >= 0 and a in history[j - 1].atoms:
-                j -= 1
-            st.inherited[a] = history[j].index
-            if not restated(a, utt):
-                st.required[a] = history[j].index
-        if st.required:
-            last_hold = max(h.index for h in history if any(a in h.atoms for a in st.required))
-            st.lookback = t - last_hold
-
-        # ---- threads ----------------------------------------------------------------
+        # ---- threads (decided first: inheritance is scoped to the thread) ----------------
         prev = history[-1] if history else None
         if prev is None:
             threads.append({"tables": set(st.tables), "last": t})
@@ -135,6 +120,23 @@ def analyze(utterances: list[str], sqls: list[str | None], schema: Schema | None
             else:
                 threads.append({"tables": set(st.tables), "last": t})
                 st.thread = len(threads) - 1
+
+        # ---- inheritance + origin ---------------------------------------------------
+        # An atom is inherited only if the thread's previous SQL turn (for a return: the last turn of the
+        # re-entered thread) holds it; its origin is the start of that uninterrupted run within the thread.
+        same = [h for h in history if h.thread == st.thread]
+        pred = same[-1] if same else None
+        for a in st.atoms:
+            if kind(a) == "table" or a in TRIVIAL or pred is None or a not in pred.atoms:
+                continue
+            j = len(same) - 1
+            while j - 1 >= 0 and a in same[j - 1].atoms:
+                j -= 1
+            st.inherited[a] = same[j].index
+            if not restated(a, utt):
+                st.required[a] = same[j].index
+        if st.required:
+            st.lookback = t - pred.index
         states.append(st)
         history.append(st)
     return states

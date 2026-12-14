@@ -26,8 +26,11 @@ pronouns or ellipsis ("those", "them", "that list", "same filter", "just the top
 and do NOT restate the inherited values. For return turns this means things like "go back to those big \
 orders we were looking at before" without repeating the filter values. Non-elliptical turns are explicit.
 
-Language: vary style and length (4-25 words) like a real analyst; some terse, some chatty; occasional \
-typos-free informal phrasing is fine. Never mention turn numbers or "the previous query".
+Language: vary style and length (4-25 words) like a real analyst; some terse, some chatty. Talk about the \
+data in business terms, NEVER in schema terms: no table names, no snake_case or CamelCase column identifiers, \
+no SQL words ("ascending", "non-null", "distinct values", "limited to 5 rows" -> "top 5", "only ones with an \
+email", "which kinds"). Explicit (non-elliptical) turns restate the needed constraints in plain words; they \
+are not SQL paraphrases. Never mention turn numbers or "the previous query".
 
 SQL rules:
 - SQLite dialect. Use only tables/columns from the schema. Quote string literals with single quotes.
@@ -108,6 +111,8 @@ Return JSON: {{"turns": [{{"turn_index": int, "user_query": str, "sql_query": st
 
 def repair_prompt(schema_text: str, sk: Skeleton, history: list[dict], spec: TurnSpec, turn: dict,
                   problem: str) -> str:
+    style = ("elliptical (relying on the conversation, not restating inherited values)" if spec.elliptical
+             else "explicit")
     return f"""{GUIDE}
 # Database `{sk.db_id}` (schema with example values)
 {schema_text}
@@ -122,7 +127,8 @@ SQL: {turn['sql_query']}
 
 Problem: {problem}
 
-Rewrite this turn so that it follows the plan and its SQL executes and returns a non-empty result. You may \
-change the user utterance too (e.g. if it mentions a value that does not exist in the database) but keep its \
-role in the conversation. Return JSON: {{"user_query": str, "sql_query": str, "has_elliptical_ref": bool, \
+Fix this turn so that it follows the plan and its SQL executes and returns a non-empty result. Prefer \
+changing the SQL and the specific value/threshold over rewriting the request. If the utterance must change \
+(e.g. it names a value that does not exist), change only that detail: keep it short, natural, in business \
+terms (no table or column identifiers), and keep it {style}. Return JSON: {{"user_query": str, "sql_query": str, "has_elliptical_ref": bool, \
 "required_context": [str]}}"""
