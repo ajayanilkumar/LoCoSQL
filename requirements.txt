@@ -14,3 +14,4 @@ google-genai>=1.0
 # Figures / tests
 matplotlib>=3.8
 pytest>=8.0
+tabulate>=0.9
