@@ -21,7 +21,7 @@ else goes in the appendix. "Source" is the script or results file that produces 
 | A-Tab. 1 | Table | Data quality v0 → v1: executes %, empty gold %, hallucinated literals %, repairs per conversation, JOIN %, GROUP % | `scripts/validate_execution.py`, generator meta | ✅ v0 / ⏳ v1 |
 | A-Tab. 2 | Table | Human validation: SQL correct %, required-context precision/recall, ellipsis label agreement, naturalness (1–5), Cohen's κ | Annotation sheet (to export) | ⏳ |
 | A-Tab. 3 | Table | v1 composition: turn types (new_thread / refine / override / drop / return / chitchat), length distribution, DBs, dev/test split | v1 stats | ⏳ |
-| A-Fig. 2 | Chart | Histogram of dependency distances per dataset (log y-axis): LoCoSQL's long tail vs. the others | per-turn `analyze` output | ⏳ (easy) |
+| A-Fig. 2 | Chart | CCDF of dependency distance per dataset (log-log): LoCoSQL's long tail vs. the others | `scripts/make_figures.py --only distance` | ✅ v0 / ⏳ v1 |
 | A-Tab. 4 | Table | Ellipsis density per dataset (one LLM classifier) + classifier accuracy against LoCoSQL / human labels | `locosql.analysis.ellipsis` | ⏳ |
 | A-Tab. 5 | Table | EX by turn type (refine / override / drop / return) per strategy; overrides and drops expose stale state | `EX_by_turn_type` | ⏳ |
 | A-Fig. 3 | Chart | Stale-filter rate by strategy, split into all turns vs. turns after a switch or return | `stale_filter_rate*` | ⏳ |
