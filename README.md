@@ -18,11 +18,17 @@ memory, summarization, and context-selection strategies start to fail.
 ## Repository layout
 
 ```
-dataset_generation/
-  generate.ipynb         # generation pipeline (Gemini structured output + SQL repair + context linter)
-  LoCoSQL.jsonl          # v0 release: 100 conversations, 3,280 turns
-  LoCoSQL-sample.json    # one conversation, pretty-printed
+locosql/                 # Python package
+  generation/            # v1 generator (any LLM provider)
+  eval/                  # evaluation harness (context strategies + metrics)
+  analysis/              # cross-dataset statistics
+data/
+  locosql/v0/            # v0 release: 100 conversations, 3,280 turns (+ pretty-printed sample)
+  external/              # comparison datasets + Spider/CoSQL DBs (gitignored; scripts/download_external.sh)
+legacy/
+  generate_v0.ipynb      # notebook that produced v0 (Gemini)
 scripts/
+  download_external.sh   # fetches CoSQL/SParC/MMSQL/BIRD-Interact/DySQL/LiC/LoCoMo into data/external
   dataset_stats.py       # reproduces the statistics below
   validate_execution.py  # executes gold SQL against the Spider/CoSQL SQLite DBs
 docs/
@@ -97,7 +103,7 @@ See [docs/paper_plan.md](docs/paper_plan.md) for the fix plan and experiments, a
 
 ## Generation pipeline
 
-`dataset_generation/generate.ipynb` does the following:
+`legacy/generate_v0.ipynb` (v0) does the following:
 
 1. Samples a Spider/CoSQL database and a subset of its tables (2–5 tables for 20–50 turns).
 2. Prompts an LLM (Gemini, JSON-schema-constrained output) with a one-shot 20-turn

@@ -18,7 +18,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-DEFAULT_PATH = Path(__file__).resolve().parents[1] / "dataset_generation" / "LoCoSQL.jsonl"
+DEFAULT_PATH = Path(__file__).resolve().parents[1] / "data" / "locosql" / "v0" / "LoCoSQL.jsonl"
 TABLE_REF = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z_*]")
 SQL_CLAUSES = ["JOIN", "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "(SELECT", "INTERSECT", "UNION", "EXCEPT"]
 

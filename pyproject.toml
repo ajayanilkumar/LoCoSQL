@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "locosql"
+version = "1.0.0.dev0"
+description = "LoCoSQL: a benchmark and generator for long-context conversational Text-to-SQL."
+readme = "README.md"
+license = { text = "MIT (code); CC BY-SA 4.0 (data)" }
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.6",
+    "python-dotenv>=1.0",
+    "sqlglot>=25.0",
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "scipy>=1.11",
+    "tqdm>=4.66",
+    "rank_bm25>=0.2.2",
+    "openai>=1.40",
+]
+
+[project.optional-dependencies]
+anthropic = ["anthropic>=0.40"]
+gemini    = ["google-genai>=1.0"]
+litellm   = ["litellm>=1.40"]
+figures   = ["matplotlib>=3.8"]
+hf        = ["datasets>=2.19", "huggingface_hub>=0.23"]
+dev       = ["pytest>=8.0", "ruff>=0.5"]
+all       = ["locosql[anthropic,gemini,litellm,figures,hf,dev]"]
+
+[project.scripts]
+locosql-generate = "locosql.generation.cli:main"
+locosql-eval     = "locosql.eval.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["locosql"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,3 +1,16 @@
-google-genai>=1.0
-pydantic>=2.0
+# Core (see pyproject.toml for optional extras)
+pydantic>=2.6
 python-dotenv>=1.0
+sqlglot>=25.0
+numpy>=1.26
+pandas>=2.0
+scipy>=1.11
+tqdm>=4.66
+rank_bm25>=0.2.2
+openai>=1.40
+# Optional providers
+anthropic>=0.40
+google-genai>=1.0
+# Figures / tests
+matplotlib>=3.8
+pytest>=8.0

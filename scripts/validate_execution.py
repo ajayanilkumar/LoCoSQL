@@ -41,7 +41,7 @@ def value_blob(con: sqlite3.Connection, max_rows: int = 5000) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db-root", required=True, type=Path)
-    ap.add_argument("--data", default=ROOT / "dataset_generation" / "LoCoSQL.jsonl", type=Path)
+    ap.add_argument("--data", default=ROOT / "data" / "locosql" / "v0" / "LoCoSQL.jsonl", type=Path)
     ap.add_argument("--out", default=None, type=Path)
     args = ap.parse_args()
 
