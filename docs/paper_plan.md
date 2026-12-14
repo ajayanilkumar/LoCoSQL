@@ -1,8 +1,27 @@
 # LoCoSQL: ACL Short Paper Plan
 
-*Drafted 2026-12-14. Target: ACL 2027 short paper (4 pages + references + limitations) through
-ARR, aiming for the ~February 2027 cycle (**confirm the exact deadline on the ARR site**). Track:
-Resources & Evaluation, with Dialogue & Interactive Systems as second choice.*
+*Updated 2026-12-14. Target: **ACL 2027 short paper** (4 pages + references + limitations) through
+**ARR, January 2027 cycle. Submission deadline: 4 January 2027, 23:59 AoE**; reviewer registration for
+all authors by 6 January 2027; reviews out 9 March; ACL commitment 15 March 2027 (source:
+2027.aclweb.org/calls/main and aclrollingreview.org/dates; re-check before submitting). Working budget:
+**2 weeks × 5 h/day (~70 h), Dec 15–28**, then a week of buffer. Track: Resources & Evaluation (second
+choice: Dialogue & Interactive Systems).*
+
+Companion docs: [story.md](story.md) (narrative and claims), [figures_tables.md](figures_tables.md)
+(what goes in the paper), [literature_survey.md](literature_survey.md).
+
+## Status (what is built)
+| Component | Status |
+|---|---|
+| Repo cleanup, license (MIT code, CC BY-SA 4.0 data) | ✅ |
+| Provider-agnostic LLM layer (`locosql/llm.py`) | ✅ (OpenAI, Anthropic, Gemini, OpenAI-compatible hosts, Ollama/vLLM, LiteLLM) |
+| Canonical SQL atomizer and state analysis (`atoms.py`, `state.py`) | ✅ (99.9% of CoSQL dev parses) |
+| v1 generator: plan-then-realize, value-grounded, validated (`locosql/generation`) | ✅ code + offline test · ⏳ pilot with a real model |
+| Comparison datasets in `data/external` (CoSQL, SParC, MMSQL, LiC, BIRD-Interact, DySQL, LoCoMo) | ✅ |
+| Table 1, uniform statistics (`locosql.analysis.dataset_metrics`) | ✅ v0 · ⏳ v1 |
+| Evaluation harness: 7 strategies; EX@position, EX@distance, stale-filter rate, SCR vs. LLM judge | ✅ code + offline tests · ⏳ runs |
+| Ellipsis classifier across datasets | ✅ code · ⏳ run |
+| Figures script, human-validation sheet export | ⏳ |
 
 ## 0. One-paragraph pitch
 
@@ -41,7 +60,7 @@ topic-return turns. Expect these to replicate at scale.
 
 ## 2. Plan of action
 
-### Phase A: Fix and scale the data (weeks 1–3) ← highest priority
+### Phase A: Fix and scale the data (days 1–3) ← highest priority
 1. **Value grounding:** put sampled distinct values per column (`SELECT DISTINCT col … LIMIT 20`) into
    the generation prompt.
 2. **Validation loop:** reject or repair any turn whose gold SQL (a) fails, (b) returns an empty result,
@@ -62,7 +81,7 @@ topic-return turns. Expect these to replicate at scale.
    unseen databases.
 8. Use only DBs present in the CoSQL release (or ship the missing SQLite files).
 
-### Phase B: Human validation (weeks 3–4)
+### Phase B: Human validation (days 3–4)
 - Two annotators on a stratified sample of **~300 turns** (about 10 conversations end to end, plus
   random turns). Label: SQL correct for the intent given the history (yes/no), `has_elliptical_ref`
   agreement, `required_context` complete/precise, naturalness (1–5), and whether chitchat is
@@ -70,9 +89,9 @@ topic-return turns. Expect these to replicate at scale.
 - Use the human ellipsis labels to **calibrate an LLM ellipsis classifier**, then run that classifier
   on SParC / CoSQL / MMSQL for the cross-dataset comparison (E1).
 
-### Phase C: Experiments (weeks 4–7). See §3.
+### Phase C: Experiments (days 4–8). See §3–4.
 
-### Phase D: Writing (weeks 6–9)
+### Phase D: Writing (days 9–14)
 4 pages: intro (1/2), dataset and generator (1), metrics (1/2), experiments (1.5), analysis (1/2).
 Appendix: full prompts, generator dials, annotation guidelines, dataset card, extra results.
 
@@ -149,20 +168,35 @@ The ΔEX measures distractor cost.
 | "Atoms are ad hoc" | Define the atom grammar formally (entity / predicate / aggregate / grouping / ordering / limit) and parse with sqlglot; release the parser |
 | License | Release under CC BY-SA 4.0 to match Spider/CoSQL; update the HF card |
 
-## 6. Timeline (assumes a mid-Feb 2027 ARR deadline; adjust when confirmed)
+## 6. Day-by-day schedule (5 h/day)
 
-| Week | Dates | Deliverable |
-|---|---|---|
-| 1 | Dec 15–21 | Value-grounded generator, validation loop, sqlglot atom checker; regenerate 20 convs and audit |
-| 2 | Dec 22–28 | Difficulty dials and new fields; second generator family; start the 300–500 conv run |
-| 3 | Dec 29–Jan 4 | Finish v1, dev/test split, stats; annotation guidelines |
-| 4 | Jan 5–11 | Human validation (300 turns, κ); E1 dataset comparison |
-| 5–6 | Jan 12–25 | E2 + E3 (models × strategies) |
-| 7 | Jan 26–Feb 1 | E4 summarization faithfulness, E5 dials, chitchat ablation |
-| 8–9 | Feb 2–15 | Writing, figures, HF v1 release with dataset card, submit |
+| Day | Date | Work | Output |
+|---|---|---|---|
+| 1 | Mon Dec 15 | Put `OPENAI_API_KEY` in `.env`; pilot v1 generation (10 conversations); read 3 end to end; adjust prompts and settings; run `validate_execution` + Table 1 on the pilot | Pilot audited |
+| 2 | Tue Dec 16 | Launch full v1 run in the background (~400 conversations, `--workers 8`); start a second generator family (~100 conversations); draft the intro and Figure 1 vignette | v1 generating |
+| 3 | Wed Dec 17 | v1 audit (A-Tab. 1), Table 1 v1, ellipsis classifier; export the human-validation sheet (300 turns) | Table 1 final |
+| 4 | Thu Dec 18 | Human validation (2 annotators × ~150 turns; κ). Pilot eval: one cheap model × all strategies on 10 dev conversations; fix harness issues | A-Tab. 2; harness proven |
+| 5–6 | Fri–Sat Dec 19–20 | Main eval: 3–4 models × {none, window-2, window-4, full, rsum, bm25-4, rewrite, oracle} on the test subset | Table 2, Fig. 2 data |
+| 7 | Sun Dec 21 | SCR vs. LLM judge (rsum, judge on 20% of turns); chitchat ablation; reference runs on SParC/CoSQL/MMSQL (`none`, `full`) | Fig. 3, A-Tab. 6/7 |
+| 8 | Mon Dec 22 | All figures and tables (`scripts/make_figures.py`); pick error examples | Paper assets |
+| 9–11 | Tue–Thu Dec 23–25 | Write: method, experiments, analysis, limitations, ethics; appendix (prompts, datasheet) | Full draft |
+| 12 | Fri Dec 26 | Internal review pass; tighten to 4 pages; related work | Draft v2 |
+| 13 | Sat Dec 27 | HF release of v1 (`cc-by-sa-4.0` card); anonymized code link for review; Responsible NLP checklist | Release |
+| 14 | Sun Dec 28 | Final proofreading and compile; | Submission-ready |
+| Buffer | Dec 29–Jan 4 | Slack for reruns or reviewer-proofing; **submit by Jan 3** to avoid deadline-day load | Submitted |
 
-## 7. Immediate next steps
+## 7. Compute and budget (estimate before launching)
+- **Generation:** about 2.5k prompt tokens per chunk plus history (up to ~4k), roughly 5 chunks per 50-turn
+  conversation plus repairs, so about 40k input / 12k output tokens per conversation. 400 conversations ≈
+  16M input / 5M output tokens.
+- **Evaluation:** about 3–6k input tokens per turn (the schema prefix is cached on OpenAI). A 100-conversation
+  test subset (~3.3k turns) × 8 strategies ≈ 26k calls ≈ 100M input tokens per model. Use a
+  **50-conversation subset for frontier models** and the full test split for small models; rsum and rewrite
+  add one auxiliary call per turn.
+- Look up current per-token prices before the main runs, and log `USAGE` from every run (the CLI prints it).
 
-1. Decide on the license (proposed: CC BY-SA 4.0 for data, MIT/Apache for code).
-2. Implement Phase A items 1–3 in a `locosql/` package (generator + validator as scripts, not only a notebook).
-3. Pin the model list and budget for E2 (about 12k turns × 8 strategies × 5 models; estimate API cost before running).
+## 8. Immediate next steps
+1. Add `OPENAI_API_KEY` to `.env` (gitignored), then run the pilot:
+   `python -m locosql.generation.cli --model openai:<model> --n 10 --out data/locosql/v1/pilot.jsonl --workers 4`
+2. Read the pilot conversations, then launch the full run.
+3. Choose the evaluation model list (2 open-weight, 2–3 API models from families other than the generator).
