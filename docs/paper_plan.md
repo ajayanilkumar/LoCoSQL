@@ -186,9 +186,11 @@ The ΔEX measures distractor cost.
 | Buffer | Dec 29–Jan 4 | Slack for reruns or reviewer-proofing; **submit by Jan 3** to avoid deadline-day load | Submitted |
 
 ## 7. Compute and budget (estimate before launching)
-- **Generation:** about 2.5k prompt tokens per chunk plus history (up to ~4k), roughly 5 chunks per 50-turn
-  conversation plus repairs, so about 40k input / 12k output tokens per conversation. 400 conversations ≈
-  16M input / 5M output tokens.
+- **Generation (measured, gpt-5.5, 20-turn conversation):** default reasoning: 14 calls, 27k input / 24k
+  output tokens, 4.1 min (tiny DB, many repairs); `reasoning_effort=low`: **5 calls, 11k input / 8k output
+  tokens, 1.3 min**. Extrapolated with low effort: about 0.55k input / 0.4k output tokens per turn, so
+  400 conversations × ~33 turns ≈ **7M input / 5.5M output tokens** (plus a margin for the no-op-edit
+  repairs). Run a 10-conversation pilot first and re-measure.
 - **Evaluation:** about 3–6k input tokens per turn (the schema prefix is cached on OpenAI). A 100-conversation
   test subset (~3.3k turns) × 8 strategies ≈ 26k calls ≈ 100M input tokens per model. Use a
   **50-conversation subset for frontier models** and the full test split for small models; rsum and rewrite

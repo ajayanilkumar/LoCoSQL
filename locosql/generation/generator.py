@@ -117,8 +117,16 @@ class Generator:
                 if len(missing) > 1 or (need and missing == need):
                     return (f"A return turn must restore the state of turn {spec.return_to_turn} "
                             f"(SQL: {target['sql_query']}); missing constraints: {sorted(missing)}.")
+        sig = hashlib.sha1(repr([tuple(_norm_val(v) for v in r) for r in res.rows]).encode()).hexdigest()
+        if spec.type in ("refine", "override", "drop"):
+            prev = next((t for t in reversed(history) if t.get("_thread") == spec.thread), None)
+            if prev is not None and prev.get("_sig") == sig and _norm_sql(prev["sql_query"]) != _norm_sql(sql):
+                return ("This edit does not change the result at all compared with the previous query of this "
+                        "thread (a no-op constraint). Make a real change: different rows, columns, grouping or order.")
         turn["_num_rows"] = len(res.rows)
         turn["_hash"] = _result_hash(res.rows)
+        turn["_sig"] = sig
+        turn["_thread"] = spec.thread
         return None
 
     # ------------------------------------------------------------------------------

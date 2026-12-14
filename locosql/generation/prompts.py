@@ -37,6 +37,12 @@ SQL rules:
 - Use ONLY literal values that appear in the example values of the schema (copy them exactly, same case), or \
 numeric thresholds inside the observed range. The query must return a NON-EMPTY result.
 - Prefer explicit column lists over SELECT * once the analysis gets specific. Use JOINs on the given foreign keys.
+- Every refine/override/drop turn must make a REAL change to the result (different rows, columns, grouping or
+  order). Never add no-op conditions: no tautologies (COUNT(*) >= 1, id > 0, x IS NOT NULL on a column with no
+  NULLs), no redundant subqueries that repeat an existing filter. If the hinted `op` does not fit this table,
+  pick another meaningful change of the same spirit.
+- Analysts do not filter on surrogate ID numbers they cannot know; filter on names, categories, dates and
+  measures. Use a subquery only when it is natural (e.g. "above the average price", "customers with no orders").
 - required_context: list the SQL fragments from EARLIER turns' SQL that are needed to write this turn's SQL \
 and that this utterance does not restate (e.g. "country.Continent = 'Asia'", "ORDER BY city.Population DESC"). \
 Empty for new_thread and chitchat.
