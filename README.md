@@ -117,4 +117,7 @@ pip install -r requirements.txt
 
 ## License
 
-See `LICENSE`. The underlying Spider/CoSQL databases are distributed under CC BY-SA 4.0.
+- **Code** (generator, evaluation harness, scripts): [MIT](LICENSE).
+- **Data** (LoCoSQL conversations and annotations): [CC BY-SA 4.0](LICENSE-DATA). LoCoSQL is derived
+  from the Spider and CoSQL databases (CC BY-SA 4.0), so the data keeps the same share-alike license.
+  The Hugging Face dataset card should declare `license: cc-by-sa-4.0`.

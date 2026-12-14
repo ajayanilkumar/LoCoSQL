@@ -229,3 +229,8 @@ __marimo__/
 cosql_dataset/
 spider_data/
 **/database/*.sqlite
+
+# External comparison datasets and local caches
+data/external/
+.cache/
+results/raw/
