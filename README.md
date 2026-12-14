@@ -24,6 +24,10 @@ dataset_generation/
   LoCoSQL-sample.json    # one conversation, pretty-printed
 scripts/
   dataset_stats.py       # reproduces the statistics below
+  validate_execution.py  # executes gold SQL against the Spider/CoSQL SQLite DBs
+docs/
+  literature_survey.md   # related work and positioning
+  paper_plan.md          # ACL short-paper plan: data fixes, metrics, experiments, timeline
 ```
 
 ## Data format
@@ -79,6 +83,17 @@ One JSON object per line (one conversation):
 | Context distance (turns back to a required atom's origin) | mean 3.26, median 2, ≥5: 24.3%, ≥10: 1.8%, max 49 |
 | Topic (table) switches per conversation | 3.84 |
 | SQL clause coverage | JOIN 10.9%, GROUP BY 8.2%, ORDER BY 13.4%, nested 1.6% |
+
+### Known issues in v0 (`python scripts/validate_execution.py --db-root <cosql>/database`)
+
+- 59.3% of executable gold queries return an **empty result**. 64% of `col = 'literal'` constants
+  do not occur in the database, because the generator saw the schema but not the values. This is
+  being fixed in v1 (value-grounded generation and a non-empty-result check).
+- 65 gold queries (3 conversations) fail to execute, and 4 `db_id`s have no CoSQL SQLite file (278 turns).
+- Conversation ids still carry the legacy `GRASP_CONV_` prefix.
+
+See [docs/paper_plan.md](docs/paper_plan.md) for the fix plan and experiments, and
+[docs/literature_survey.md](docs/literature_survey.md) for related work.
 
 ## Generation pipeline
 
