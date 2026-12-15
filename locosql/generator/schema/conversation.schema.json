@@ -26,6 +26,42 @@
    "title": "ContextDependency",
    "type": "object"
   },
+  "ConversationStats": {
+   "properties": {
+    "total_tokens": {
+     "description": "Tokens of the whole conversation rendered with tool outputs.",
+     "title": "Total Tokens",
+     "type": "integer"
+    },
+    "tool_output_tokens": {
+     "description": "Of which tool outputs (RESULT blocks).",
+     "title": "Tool Output Tokens",
+     "type": "integer"
+    },
+    "num_tool_output_references": {
+     "title": "Num Tool Output References",
+     "type": "integer"
+    },
+    "max_reference_distance": {
+     "title": "Max Reference Distance",
+     "type": "integer"
+    },
+    "max_dependency_distance": {
+     "description": "Largest context_dependencies distance.",
+     "title": "Max Dependency Distance",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "total_tokens",
+    "tool_output_tokens",
+    "num_tool_output_references",
+    "max_reference_distance",
+    "max_dependency_distance"
+   ],
+   "title": "ConversationStats",
+   "type": "object"
+  },
   "GeneratorInfo": {
    "properties": {
     "model": {
@@ -110,54 +146,6 @@
    "title": "PlanInfo",
    "type": "object"
   },
-  "ResultDependency": {
-   "properties": {
-    "value": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "integer"
-      },
-      {
-       "type": "number"
-      }
-     ],
-     "description": "Literal in this turn's SQL that comes from an earlier RESULT, not from any earlier SQL or from the utterance.",
-     "title": "Value"
-    },
-    "origin_turn": {
-     "description": "Turn whose displayed result contains the value.",
-     "title": "Origin Turn",
-     "type": "integer"
-    },
-    "row": {
-     "description": "0-based row of the value in that result preview.",
-     "title": "Row",
-     "type": "integer"
-    },
-    "column": {
-     "description": "Result column holding the value.",
-     "title": "Column",
-     "type": "string"
-    },
-    "distance": {
-     "description": "turn_index - origin_turn.",
-     "title": "Distance",
-     "type": "integer"
-    }
-   },
-   "required": [
-    "value",
-    "origin_turn",
-    "row",
-    "column",
-    "distance"
-   ],
-   "title": "ResultDependency",
-   "type": "object"
-  },
   "ResultInfo": {
    "description": "The tool output of the gold query: what the analyst saw before the next turn.",
    "properties": {
@@ -175,7 +163,7 @@
      "type": "array"
     },
     "rows": {
-     "description": "First rows of the result (the preview shown in the conversation).",
+     "description": "First rows of the result as the analyst saw them (up to the run's dataset_rows); the rest is reported as '... (n more rows)'.",
      "items": {
       "items": {},
       "type": "array"
@@ -226,6 +214,95 @@
     "join_on"
    ],
    "title": "ThreadInfo",
+   "type": "object"
+  },
+  "ToolOutputReference": {
+   "description": "A turn that asks about something the analyst saw in an earlier tool output.",
+   "properties": {
+    "origin_turn": {
+     "description": "Turn whose result (tool output) contains the referenced row.",
+     "title": "Origin Turn",
+     "type": "integer"
+    },
+    "distance": {
+     "description": "turn_index - origin_turn: how far back the referenced output is.",
+     "title": "Distance",
+     "type": "integer"
+    },
+    "row": {
+     "description": "0-based row of the referenced item in that result.",
+     "title": "Row",
+     "type": "integer"
+    },
+    "column": {
+     "description": "Result column holding the identifying value.",
+     "title": "Column",
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "integer"
+      },
+      {
+       "type": "number"
+      }
+     ],
+     "description": "The identifying value. It occurs in no earlier SQL or utterance: it is known only from the tool output.",
+     "title": "Value"
+    },
+    "descriptor": {
+     "description": "What made the row memorable (highest/lowest measure, outlier, the only one with some category), as given to the writer.",
+     "title": "Descriptor",
+     "type": "string"
+    },
+    "style": {
+     "description": "descriptive: the utterance describes the item without naming it; named: it names the item.",
+     "enum": [
+      "descriptive",
+      "named"
+     ],
+     "title": "Style",
+     "type": "string"
+    },
+    "filter_table": {
+     "description": "Table of the current thread filtered on the value.",
+     "title": "Filter Table",
+     "type": "string"
+    },
+    "filter_column": {
+     "description": "Column filtered on the value.",
+     "title": "Filter Column",
+     "type": "string"
+    },
+    "filter_display": {
+     "description": "The filter, e.g. countrylanguage.Language = 'Papiamento'.",
+     "title": "Filter Display",
+     "type": "string"
+    },
+    "cross_thread": {
+     "description": "The output came from a different topic thread.",
+     "title": "Cross Thread",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "origin_turn",
+    "distance",
+    "row",
+    "column",
+    "value",
+    "descriptor",
+    "style",
+    "filter_table",
+    "filter_column",
+    "filter_display",
+    "cross_thread"
+   ],
+   "title": "ToolOutputReference",
    "type": "object"
   },
   "Turn": {
@@ -347,26 +424,25 @@
      "title": "Is Return",
      "type": "boolean"
     },
-    "result_ref_turn": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Planned result reference: the turn whose result this turn points at.",
-     "title": "Result Ref Turn"
+    "references_tool_output": {
+     "default": false,
+     "description": "The turn asks about something seen in an earlier tool output (verified).",
+     "title": "References Tool Output",
+     "type": "boolean"
     },
-    "result_dependencies": {
-     "description": "Verified: values taken from an earlier tool output.",
+    "tool_output_references": {
+     "description": "What was referenced, where it came from and how far back.",
      "items": {
-      "$ref": "#/$defs/ResultDependency"
+      "$ref": "#/$defs/ToolOutputReference"
      },
-     "title": "Result Dependencies",
+     "title": "Tool Output References",
      "type": "array"
+    },
+    "context_tokens": {
+     "default": 0,
+     "description": "Tokens of the conversation before this turn, rendered with tool outputs (locosql.render, o200k tokenizer).",
+     "title": "Context Tokens",
+     "type": "integer"
     },
     "result": {
      "anyOf": [
@@ -445,6 +521,12 @@
      "title": "Output Tokens",
      "type": "integer"
     },
+    "cached_input_tokens": {
+     "default": 0,
+     "description": "Of input_tokens, served from the provider's prompt cache.",
+     "title": "Cached Input Tokens",
+     "type": "integer"
+    },
     "cost_usd": {
      "anyOf": [
       {
@@ -475,9 +557,34 @@
    "type": "string"
   },
   "db_id": {
-   "description": "Spider/CoSQL database the conversation queries.",
+   "description": "Database the conversation queries.",
    "title": "Db Id",
    "type": "string"
+  },
+  "db_source": {
+   "default": "spider_cosql",
+   "description": "spider_cosql (Spider/CoSQL databases) or bird (BIRD dev).",
+   "title": "Db Source",
+   "type": "string"
+  },
+  "db_domain": {
+   "default": "",
+   "description": "Business domain from the database catalog (data/catalog).",
+   "title": "Db Domain",
+   "type": "string"
+  },
+  "db_cluster": {
+   "anyOf": [
+    {
+     "type": "integer"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "Catalog cluster of related databases.",
+   "title": "Db Cluster"
   },
   "split": {
    "anyOf": [
@@ -498,6 +605,9 @@
   "plan": {
    "$ref": "#/$defs/PlanInfo"
   },
+  "stats": {
+   "$ref": "#/$defs/ConversationStats"
+  },
   "turns": {
    "items": {
     "$ref": "#/$defs/Turn"
@@ -512,6 +622,7 @@
   "db_id",
   "generator",
   "plan",
+  "stats",
   "turns"
  ],
  "title": "Conversation",

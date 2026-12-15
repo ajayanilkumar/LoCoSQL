@@ -1,6 +1,6 @@
 $guide
 
-# Database `$db_id`: columns and values
+$setting# Database `$db_id`: columns and values
 $schema
 
 # Conversation so far

@@ -34,8 +34,11 @@ class DialsConfig(_Strict):
     override_rate: float = 0.12
     drop_rate: float = 0.06
     join_rate: float = 0.5
-    result_ref_rate: float = 0.12
+    tool_ref_rate: float = 0.12          # refine turns asking about something seen in an earlier result
+    return_tool_ref_rate: float = 0.3    # return turns that do so
+    list_rate: float = 0.12              # refine turns that list individual records (large tool outputs)
     min_return_distance: int = 8
+    thread_similarity: float = 0.7       # interleaved threads drawn toward related tables (data/catalog)
 
     def for_length(self, num_turns: int) -> Dials:
         return Dials(num_turns=num_turns, **self.model_dump())
@@ -51,6 +54,10 @@ class GenerationConfig(_Strict):
     conditioned_filters: int = 8
     preview_rows: int = 5
     full_results: int = 12
+    dataset_rows: int = 50
+    ref_distance_weights: dict[str, float] = Field(default_factory=lambda: {"near": 0.25, "mid": 0.35, "far": 0.4})
+    ref_named_rate: float = 0.35
+    ref_cross_thread: bool = True
     temperature: Optional[float] = 0.8
     max_tokens: Optional[int] = None
 

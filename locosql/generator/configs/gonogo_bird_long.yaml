@@ -1,0 +1,29 @@
+# GO/NO-GO (part of the $10 test budget): long sessions on BIRD dev databases (large tables, bigger tool
+# outputs) to check that conversations reach 10k-100k tokens of context. Generation cost grows only with
+# the number of turns: the generator sees 5-row previews; the 50-row tool outputs stored for evaluation come
+# from executing the gold SQL, for free.
+
+model: openai:gpt-5.4-mini
+llm_kwargs:
+  reasoning_effort: low
+db_root: data/external/bird/dev_20240627/dev_databases
+output: data/locosql/v1/gonogo_bird_long.jsonl
+n: 4
+lengths: [60, 80]
+seed: 41
+id_prefix: gb_
+workers: 2
+
+budget:
+  max_usd: 1.50
+  price_per_mtok: {input: 0.75, output: 4.50, cached_input: 0.075}
+
+dials:
+  tool_ref_rate: 0.15
+  return_tool_ref_rate: 0.4
+  list_rate: 0.2
+  thread_similarity: 0.7
+
+generation:
+  dataset_rows: 50
+  ref_distance_weights: {near: 0.2, mid: 0.3, far: 0.5}

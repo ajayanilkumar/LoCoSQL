@@ -1,6 +1,6 @@
 """LoCoSQL generator command line. Only ``run`` calls an LLM API; everything else is offline.
 
-    python -m locosql.generator.cli plan     --config locosql/generator/configs/pilot.yaml   # session plans
+    python -m locosql.generator.cli plan     --config locosql/generator/configs/gonogo_spider.yaml   # session plans
     python -m locosql.generator.cli preview  --config ... [--job 0] [--save prompt.md]        # exact prompt
     python -m locosql.generator.cli estimate --config ...                                     # tokens and USD
     python -m locosql.generator.cli run      --config ... [--set n=5 budget.max_usd=1]        # generate (paid)
@@ -26,6 +26,7 @@ from . import prompts
 from .budget import Budget, BudgetExceeded
 from .config import RunConfig, load_config
 from .grounding import candidate_filters, format_filters, grounded_schema
+from .pipeline import make_chunks
 from .schemas import ChunkDraft, Conversation, TurnFix
 from .skeleton import Dials, eligible, plan_session
 from .verifier import Verifier
@@ -73,14 +74,12 @@ def _first_prompt(cfg: RunConfig, job: dict) -> tuple[str, int]:
     g = cfg.generation
     tables = sorted({t for th in sk.threads for t in th.tables})
     cands = {t: candidate_filters(db, t, limit=g.filters_per_table) for t in tables}
-    chunk = sk.turns[:g.chunk_size]
-    for s in chunk:  # nothing has been shown yet, so early result_refs fall back to filters (as in run)
-        if s.op == "result_ref":
-            s.op = "filter"
+    chunk = make_chunks(sk.turns, g.chunk_size)[0]  # the first chunk never holds a tool-output reference
     text = prompts.chunk_prompt(sk=sk, schema_text=grounded_schema(db, tables, g.values_per_column),
                                 filters_text="\n".join(f"{t}:\n{format_filters(cands[t])}" for t in tables),
-                                history=[], chunk=chunk, conditioned_text="", full_results=g.full_results)
-    return text, len(sk.turns)
+                                history=[], chunk=chunk, conditioned_text="", full_results=g.full_results,
+                                preview_rows=g.preview_rows)
+    return text, len(sk.turns), len(make_chunks(sk.turns, g.chunk_size))
 
 
 def _tokens(text: str) -> int:
@@ -94,10 +93,10 @@ OUT_PER_TURN, HIST_PER_TURN, RETRY_OVERHEAD = 410, 150, 1.3
 
 
 def estimate_job(cfg: RunConfig, job: dict) -> tuple[int, int]:
-    base, L = _first_prompt(cfg, job)
+    base, L, n_chunks = _first_prompt(cfg, job)
     base_tokens = _tokens(prompts.system()) + _tokens(base)
-    c = cfg.generation.chunk_size
-    inp = sum(base_tokens + HIST_PER_TURN * start for start in range(0, L, c))
+    # chunks start on average at evenly spaced positions; history grows ~HIST_PER_TURN per earlier turn
+    inp = sum(base_tokens + HIST_PER_TURN * (k * L // n_chunks) for k in range(n_chunks))
     return int(inp * RETRY_OVERHEAD), OUT_PER_TURN * L
 
 
@@ -114,7 +113,7 @@ def cmd_plan(cfg: RunConfig, args) -> None:
 
 def cmd_preview(cfg: RunConfig, args) -> None:
     job = build_jobs(cfg)[args.job]
-    text, _ = _first_prompt(cfg, job)
+    text, _, _ = _first_prompt(cfg, job)
     full = f"### SYSTEM\n{prompts.system()}\n\n### USER\n{text}\n\n### RESPONSE SCHEMA\n" + \
         json.dumps(ChunkDraft.model_json_schema(), indent=1)
     if args.save:
@@ -166,7 +165,7 @@ def cmd_verify(cfg: RunConfig, args) -> None:
         if not line.strip():
             continue
         conv = json.loads(line)
-        v = Verifier(Database(conv["db_id"], root), preview_rows=args.preview_rows)
+        v = Verifier(Database(conv["db_id"], root))
         for t in conv["turns"]:
             if t["is_chitchat"]:
                 continue
@@ -174,15 +173,23 @@ def cmd_verify(cfg: RunConfig, args) -> None:
             out, err = v.run(t["sql_query"])
             code = "exec_error" if out is None else "empty_result" if err else \
                 "hash_mismatch" if t.get("result") and out.hash != t["result"]["hash"] else None
-            for dep in t.get("result_dependencies", []):
-                if code is None and str(dep["value"]).lower() not in t["sql_query"].lower():
-                    code = "result_ref_missing"
+            for ref in t.get("tool_output_references", []):
+                if code is None and str(ref["value"]).lower() not in t["sql_query"].lower():
+                    code = "tool_ref_missing"
             if code:
                 bad += 1
                 codes[code] = codes.get(code, 0) + 1
                 if args.show:
                     print(f"{conv['conversation_id']}[{t['turn_index']}] {code}: {t['sql_query'][:120]}")
     print(f"{n} SQL turns, {n - bad} pass ({100 * (n - bad) / max(n, 1):.1f}%)", codes or "")
+    stats = [json.loads(x).get("stats") for x in Path(args.file).open() if x.strip()]
+    stats = [s for s in stats if s]
+    if stats:
+        toks = sorted(s["total_tokens"] for s in stats)
+        refs = sum(s["num_tool_output_references"] for s in stats)
+        print(f"context with tool outputs: median {toks[len(toks) // 2]:,} tokens, max {toks[-1]:,}; "
+              f"{sum(t >= 10_000 for t in toks)}/{len(toks)} conversations >= 10k tokens; "
+              f"{refs} tool-output references, max distance {max(s['max_reference_distance'] for s in stats)}")
 
 
 # --------------------------------------------------------------------------------------
@@ -276,7 +283,6 @@ def main(argv: list[str] | None = None) -> None:
     p = add("verify", cmd_verify, "re-execute the gold SQL of a generated file (no API calls)")
     p.add_argument("file")
     p.add_argument("--db-root", type=Path, default=None)
-    p.add_argument("--preview-rows", type=int, default=5)
     p.add_argument("--show", action="store_true", help="print each failing turn")
     args = ap.parse_args(argv)
     args.fn(load_config(args.config, args.set), args)

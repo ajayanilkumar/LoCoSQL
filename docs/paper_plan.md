@@ -16,7 +16,10 @@ Companion docs: [story.md](story.md) (narrative and claims), [figures_tables.md]
 | Repo cleanup, license (MIT code, CC BY-SA 4.0 data) | ✅ |
 | Provider-agnostic LLM layer (`locosql/llm.py`) | ✅ (OpenAI, Anthropic, Gemini, OpenAI-compatible hosts, Ollama/vLLM, LiteLLM) |
 | Canonical SQL atomizer and state analysis (`atoms.py`, `state.py`) | ✅ (99.9% of CoSQL dev parses) |
-| v1 generator: planned sessions, column/value and verified-filter grounding, tool outputs + result references, execution verifier, YAML configs with a USD cap (`locosql/generator`) | ✅ code + offline tests · ⏳ pilot with a real model ($1 cap) |
+| v1 generator: planned sessions, column/value and verified-filter grounding, stored tool outputs, dynamic tool-output references (near/far, cross-thread, descriptive/named), execution verifier, YAML configs with a USD cap (`locosql/generator`) | ✅ code + offline tests (scripted writer, all 31 eligible DBs) · ⏳ go/no-go with a real model |
+| Long-context split on BIRD dev databases (60-100 turns, 50-row tool outputs, target 10k-100k tokens) | ✅ code, BIRD DBs downloaded · ⏳ go/no-go |
+| Database catalog: table similarity + clusters (offline TF-IDF, committed); LLM descriptions/personas (`locosql/catalog.py`) | ✅ offline · ⏳ descriptions (~$0.46) |
+| Result-bearing eval histories (`--results`), EX on tool-output references by distance/style, offline eval cost estimate | ✅ code + offline tests |
 | Comparison datasets in `data/external` (CoSQL, SParC, MMSQL, LiC, BIRD-Interact, DySQL, LoCoMo) | ✅ |
 | Table 1, uniform statistics (`locosql.analysis.dataset_metrics`) | ✅ v0 · ⏳ v1 |
 | Evaluation harness: 7 strategies; EX@position, EX@distance, stale-filter rate, SCR vs. LLM judge | ✅ code + offline tests · ⏳ runs |
@@ -185,20 +188,45 @@ The ΔEX measures distractor cost.
 | 14 | Sun Dec 28 | Final proofreading and compile; | Submission-ready |
 | Buffer | Dec 29–Jan 4 | Slack for reruns or reviewer-proofing; **submit by Jan 3** to avoid deadline-day load | Submitted |
 
-## 7. Compute and budget (estimate before launching)
-- **Generation (measured, gpt-5.5, 20-turn conversation):** default reasoning: 14 calls, 27k input / 24k
-  output tokens, 4.1 min (tiny DB, many repairs); `reasoning_effort=low`: **5 calls, 11k input / 8k output
-  tokens, 1.3 min**. Extrapolated with low effort: about 0.55k input / 0.4k output tokens per turn, so
-  400 conversations × ~33 turns ≈ **7M input / 5.5M output tokens** (plus a margin for the no-op-edit
-  repairs). Run a 10-conversation pilot first and re-measure.
-- **Evaluation:** about 3–6k input tokens per turn (the schema prefix is cached on OpenAI). A 100-conversation
-  test subset (~3.3k turns) × 8 strategies ≈ 26k calls ≈ 100M input tokens per model. Use a
-  **50-conversation subset for frontier models** and the full test split for small models; rsum and rewrite
-  add one auxiliary call per turn.
-- Look up current per-token prices before the main runs, and log `USAGE` from every run (the CLI prints it).
+## 7. Budget: $10 go/no-go, then $100-200 for the release
+
+### Go/no-go protocol (≤ $10, all runs capped)
+| Step | Command | Est. cost |
+|---|---|---|
+| 1. Catalog descriptions (better prompts and similarity) | `python -m locosql.catalog describe --yes` then `python -m locosql.catalog embed` | ~$0.46 |
+| 2. Spider sessions (6 × 30/50 turns) | `python -m locosql.generator.cli run --config locosql/generator/configs/gonogo_spider.yaml` | ~$0.70 (cap $1.00) |
+| 3. Long BIRD sessions (4 × 60/80 turns) | `... run --config locosql/generator/configs/gonogo_bird_long.yaml` | ~$1.00 (cap $1.50) |
+| 4. gpt-5.5 reference (2 × 30 turns, same plans as step 2) | `... run --config locosql/generator/configs/reference_gpt55.yaml` | ~$1.10 (cap $1.20) |
+| 5. Verify and read | `... verify <file> --show`; read 3 conversations end to end | free |
+| 6. Eval, gpt-5.4-mini parser on the 10 go/no-go conversations: `none`, `window-4`, `full`, `full --results`, `rsum --results`, `oracle` | `python -m locosql.eval.cli estimate --dataset <file> ...` first, then `run` per setting | ~$3-4 |
+| Buffer | | ~$1.5 |
+
+Generation estimates ignore prompt caching (conservative). The eval estimate assumes OpenAI's automatic
+prefix caching (system + schema + the growing history are a stable prefix).
+
+**GO if all of these hold:**
+1. *Data quality.* `verify` passes 100%. At most 1 of the 10 conversations fails generation. At most 1 repair
+   per 4 SQL turns. In a reading of 3 conversations, utterances are natural and references sound like
+   something an analyst would say.
+2. *Length.* The median long BIRD session has at least 10k tokens of context with tool outputs (`verify` prints it).
+3. *Signal.* At least one of:
+   - oracle − full ≥ 10 EX points;
+   - EX on tool-output references at distance ≥ 10 is at least 10 points below distance 1-4, under `full --results`;
+   - `rsum --results` is at least 10 points below `full --results` on tool-output references.
+   Any of these shows a memory problem the benchmark can measure.
+
+**NO-GO / pivot:** if `full` ≈ `oracle` everywhere and distance has no effect, the contribution becomes the
+diagnostic side: error attribution, summary constraint recall vs. judge, and the cross-session setting
+(no raw history). Choose the generator (mini vs. gpt-5.5) by reading steps 2 and 4 side by side.
+
+### Release ($100-200)
+- Generation: `final_spider.yaml` (300 × 20-50 turns, ~$30 with mini) and `final_bird_long.yaml`
+  (90 × 60-100 turns, ~$28 with mini). If gpt-5.5 wins the comparison, cut `n` or mix generators: a
+  second generator family also answers the "single generator bias" objection.
+- Evaluation: 3-5 parser models × 6 settings on the test split, sized with `locosql.eval.cli estimate`.
+  Use a 50-conversation subset for frontier models.
 
 ## 8. Immediate next steps
-1. Add `OPENAI_API_KEY` to `.env` (gitignored), then run the pilot:
-   `python -m locosql.generator.cli run --config locosql/generator/configs/pilot.yaml` (run `estimate` and `preview` first)
-2. Read the pilot conversations, then launch the full run.
-3. Choose the evaluation model list (2 open-weight, 2–3 API models from families other than the generator).
+1. Approve the go/no-go spend, then run steps 1-6 above in order. Each run stops at its cap.
+2. Decide GO or pivot with the criteria above; choose the generator model.
+3. Choose the evaluation model list (2 open-weight, 2-3 API models from families other than the generator).

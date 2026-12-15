@@ -85,3 +85,23 @@ def test_atom_recoverable():
     assert atom_recoverable("where:sales.region = 'west'", "Filter: region is West")
     assert not atom_recoverable("where:sales.region = 'west'", "Looking at sales by year")
     assert scr([], "x") is None
+
+
+def test_result_bearing_history_adds_tool_outputs():
+    d = _dialogues()[0]
+    gold = {u: s for u, s in zip(d.utterances, d.sqls) if s}
+    plain = run_dialogue(d, OracleParser(gold), RunConfig("full", max_turns=12))
+    with_res = run_dialogue(d, OracleParser(gold), RunConfig("full", max_turns=12, results=True, result_rows=10))
+    assert sum(r["context_tokens"] for r in with_res) > sum(r["context_tokens"] for r in plain)
+    assert [r.get("ex") for r in with_res] == [r.get("ex") for r in plain]  # the oracle is unaffected
+
+
+def test_tool_ref_metrics_from_labels():
+    recs = [{"dialogue_id": "d", "turn": i, "is_sql_turn": True, "ex": ex, "state_p": 1, "state_r": 1, "n_stale": 0,
+             "pred_exec_ok": True, "context_dependent": False, "max_distance": 0, "is_switch": False,
+             "is_return": False, "context_tokens": 1, "tool_ref": ref, "tool_ref_distance": dist,
+             "tool_ref_style": "descriptive" if ref else None}
+            for i, (ex, ref, dist) in enumerate([(True, False, None), (False, True, 20), (True, True, 1)])]
+    s = aggregate(recs)
+    assert s["EX_tool_output_ref"] == 50.0 and s["EX_no_tool_output_ref"] == 100.0
+    assert s["EX_tool_ref_by_distance"]["10+"] == 0.0 and s["EX_tool_ref_by_distance"]["1"] == 100.0

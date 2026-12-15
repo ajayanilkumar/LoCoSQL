@@ -15,6 +15,13 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_ROOT = Path(os.getenv("LOCOSQL_DB_ROOT", REPO_ROOT / "data" / "external" / "cosql" / "database"))
+BIRD_DB_ROOT = REPO_ROOT / "data" / "external" / "bird" / "dev_20240627" / "dev_databases"
+# Searched in order when a db_id is not under the root a caller passed (Spider/CoSQL first, then BIRD dev).
+DB_ROOTS = [DEFAULT_DB_ROOT, BIRD_DB_ROOT]
+
+
+def db_source(root: Path | str) -> str:
+    return "bird" if "bird" in str(root).lower() else "spider_cosql"
 
 
 @dataclass
@@ -58,8 +65,15 @@ class Database:
     def __init__(self, db_id: str, db_root: Path | str = DEFAULT_DB_ROOT):
         self.db_id = db_id
         self.path = Path(db_root) / db_id / f"{db_id}.sqlite"
-        if not self.path.exists():
-            raise FileNotFoundError(self.path)
+        if not self.path.exists():  # fall back to the other known database roots
+            for root in DB_ROOTS:
+                if (Path(root) / db_id / f"{db_id}.sqlite").exists():
+                    self.path = Path(root) / db_id / f"{db_id}.sqlite"
+                    break
+            else:
+                raise FileNotFoundError(self.path)
+        self.root = self.path.parent.parent
+        self.source = db_source(self.root)
 
     # ---- connection ---------------------------------------------------------------
     def connect(self) -> sqlite3.Connection:
@@ -209,6 +223,10 @@ def results_match(gold: list[tuple], pred: list[tuple], order_matters: bool = Fa
         if same([tuple(r[i] for i in perm) for r in p]):
             return True
     return False
+
+
+def db_exists(db_id: str) -> bool:
+    return any((Path(r) / db_id / f"{db_id}.sqlite").exists() for r in DB_ROOTS)
 
 
 def list_databases(db_root: Path | str = DEFAULT_DB_ROOT) -> list[str]:

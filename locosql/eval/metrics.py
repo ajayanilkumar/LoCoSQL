@@ -115,6 +115,13 @@ def aggregate(records: list[dict]) -> dict:
     if "elliptical" in sql and sql.elliptical.notna().any():
         out["EX_elliptical"] = _mean(sql[sql.elliptical == True].ex)  # noqa: E712
         out["EX_explicit"] = _mean(sql[sql.elliptical == False].ex)  # noqa: E712
+    if "tool_ref" in sql and sql.tool_ref.notna().any():
+        refs = sql[sql.tool_ref == True]  # noqa: E712
+        out["EX_tool_output_ref"] = _mean(refs.ex)
+        out["EX_no_tool_output_ref"] = _mean(sql[sql.tool_ref == False].ex)  # noqa: E712
+        out["EX_tool_ref_by_distance"] = {name: _mean(refs[refs.tool_ref_distance.map(_bucket_dist) == name].ex)
+                                          for name, _, _ in DISTANCE_BINS}
+        out["EX_tool_ref_by_style"] = {k: _mean(g.ex) for k, g in refs.groupby("tool_ref_style")}
     out["EX_return"] = _mean(sql[sql.is_return].ex)
     out["EX_switch"] = _mean(sql[sql.is_switch & ~sql.is_return].ex)
     if "turn_type" in sql and sql.turn_type.notna().any():

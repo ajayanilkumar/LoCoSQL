@@ -125,16 +125,18 @@ Everything lives in [`locosql/generator/`](locosql/generator/README.md). A YAML 
 output is JSONL whose fields are defined in `locosql/generator/schemas.py`.
 
 ```bash
-C=locosql/generator/configs/pilot.yaml
+C=locosql/generator/configs/gonogo_spider.yaml
 python -m locosql.generator.cli plan     --config $C   # session plans (offline)
 python -m locosql.generator.cli preview  --config $C   # exact prompt sent to the API (offline)
 python -m locosql.generator.cli estimate --config $C   # tokens and USD (offline)
 python -m locosql.generator.cli run      --config $C   # generate; hard stop at budget.max_usd
-python -m locosql.generator.cli verify   data/locosql/v1/pilot.jsonl   # re-execute all gold SQL (offline)
+python -m locosql.generator.cli verify   data/locosql/v1/gonogo_spider.jsonl   # re-execute gold SQL, token stats (offline)
 ```
 
-The session structure is planned in code: threads, returns, chitchat, overrides, drops, elliptical turns
-and result references. The prompt is grounded in the database, with column profiles (values and ranges) and
+The session structure is planned in code: threads over related tables (via the database catalog,
+`locosql/catalog.py`), returns, chitchat, overrides, drops, elliptical turns, record listings and
+**tool-output references** (the analyst asks about something seen in an earlier result, possibly far back
+or in another topic). The prompt is grounded in the database, with column profiles (values and ranges) and
 WHERE clauses that were executed and still return rows on each thread's current query. The LLM writes
 utterances and gold SQL while seeing each earlier query's **result**. A verifier executes every query and
 sends failures back for repair: empty results, wrong tables, unrestored returns, no-op edits, and result
@@ -147,6 +149,9 @@ and result dependencies with distances. `legacy/generate_v0.ipynb` is the notebo
 python -m locosql.eval.cli run --dataset locosql_v1 --split test --model openai:<model> --strategy window-4
 python -m locosql.eval.cli run --dataset locosql_v1 --split test --model openai:<model> --strategy rsum \
     --judge-model openai:<judge> --judge-rate 0.2
+python -m locosql.eval.cli run --dataset data/locosql/v1/gonogo_bird_long.jsonl --model openai:<model> \
+    --strategy full --results                             # history includes each query's tool output
+python -m locosql.eval.cli estimate --dataset data/locosql/v1/gonogo_spider.jsonl   # tokens and USD, offline
 python -m locosql.eval.cli report results/raw/*.jsonl    # -> results/tables/main_results.md
 python -m locosql.analysis.dataset_metrics --execute     # -> results/tables/dataset_comparison.md
 ```
@@ -154,7 +159,8 @@ python -m locosql.analysis.dataset_metrics --execute     # -> results/tables/dat
 Strategies: `none`, `full`, `window-K`, `rsum` (recursive summary), `bm25-K`, `rewrite` (CQR-style),
 `oracle` (gold required context). Metrics: execution accuracy overall, **by turn position** and **by
 dependency distance**; on elliptical vs. explicit turns, topic returns and switches; **stale-filter rate**
-(filters wrongly carried over from earlier state); state precision/recall; chitchat abstention; and
+(filters wrongly carried over from earlier state); **EX on tool-output references** by distance and style;
+state precision/recall; chitchat abstention; and
 **summary constraint recall** (SCR), with its correlation with EX compared against an LLM-judge score.
 
 ```bash

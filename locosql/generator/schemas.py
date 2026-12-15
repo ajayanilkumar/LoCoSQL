@@ -85,17 +85,27 @@ class ResultInfo(BaseModel):
     """The tool output of the gold query: what the analyst saw before the next turn."""
     num_rows: int = Field(description="Rows returned by the gold SQL (always > 0 for v1 SQL turns).")
     columns: list[str] = Field(description="Result column names, as SQLite reports them.")
-    rows: list[list] = Field(description="First rows of the result (the preview shown in the conversation).")
+    rows: list[list] = Field(description="First rows of the result as the analyst saw them (up to the run's "
+                                         "dataset_rows); the rest is reported as '... (n more rows)'.")
     hash: str = Field(description="Order-insensitive hash of all result rows, for quick execution matching.")
 
 
-class ResultDependency(BaseModel):
-    value: str | int | float = Field(description="Literal in this turn's SQL that comes from an earlier RESULT, "
-                                                 "not from any earlier SQL or from the utterance.")
-    origin_turn: int = Field(description="Turn whose displayed result contains the value.")
-    row: int = Field(description="0-based row of the value in that result preview.")
-    column: str = Field(description="Result column holding the value.")
-    distance: int = Field(description="turn_index - origin_turn.")
+class ToolOutputReference(BaseModel):
+    """A turn that asks about something the analyst saw in an earlier tool output."""
+    origin_turn: int = Field(description="Turn whose result (tool output) contains the referenced row.")
+    distance: int = Field(description="turn_index - origin_turn: how far back the referenced output is.")
+    row: int = Field(description="0-based row of the referenced item in that result.")
+    column: str = Field(description="Result column holding the identifying value.")
+    value: str | int | float = Field(description="The identifying value. It occurs in no earlier SQL or utterance: "
+                                                 "it is known only from the tool output.")
+    descriptor: str = Field(description="What made the row memorable (highest/lowest measure, outlier, the only "
+                                        "one with some category), as given to the writer.")
+    style: Literal["descriptive", "named"] = Field(description="descriptive: the utterance describes the item "
+                                                               "without naming it; named: it names the item.")
+    filter_table: str = Field(description="Table of the current thread filtered on the value.")
+    filter_column: str = Field(description="Column filtered on the value.")
+    filter_display: str = Field(description="The filter, e.g. countrylanguage.Language = 'Papiamento'.")
+    cross_thread: bool = Field(description="The output came from a different topic thread.")
 
 
 class Turn(BaseModel):
@@ -119,10 +129,12 @@ class Turn(BaseModel):
         description="Deterministic: inherited atoms the utterance does not restate, with origin and distance.")
     is_topic_switch: bool = Field(description="Deterministic: the thread differs from the previous SQL turn's.")
     is_return: bool = Field(description="Deterministic: re-enters a thread left earlier.")
-    result_ref_turn: Optional[int] = Field(None, description="Planned result reference: the turn whose result "
-                                                             "this turn points at.")
-    result_dependencies: list[ResultDependency] = Field(
-        default_factory=list, description="Verified: values taken from an earlier tool output.")
+    references_tool_output: bool = Field(False, description="The turn asks about something seen in an earlier "
+                                                            "tool output (verified).")
+    tool_output_references: list[ToolOutputReference] = Field(
+        default_factory=list, description="What was referenced, where it came from and how far back.")
+    context_tokens: int = Field(0, description="Tokens of the conversation before this turn, rendered with tool "
+                                               "outputs (locosql.render, o200k tokenizer).")
     result: Optional[ResultInfo] = Field(description="Gold tool output (preview); null for chitchat.")
     repairs: int = Field(description="Repair rounds this turn needed during generation.")
     repair_log: list[str] = Field(default_factory=list, description="Verifier codes that triggered each repair "
@@ -134,6 +146,7 @@ class Usage(BaseModel):
     calls: int = Field(0, description="API calls made for this conversation (cache hits excluded).")
     input_tokens: int = Field(0, description="Prompt tokens billed for this conversation.")
     output_tokens: int = Field(0, description="Completion tokens (incl. reasoning) billed for this conversation.")
+    cached_input_tokens: int = Field(0, description="Of input_tokens, served from the provider's prompt cache.")
     cost_usd: Optional[float] = Field(None, description="input/output tokens x the configured price; null if "
                                                         "the model has no price in the config.")
 
@@ -156,11 +169,23 @@ class PlanInfo(BaseModel):
     threads: list[ThreadInfo]
 
 
+class ConversationStats(BaseModel):
+    total_tokens: int = Field(description="Tokens of the whole conversation rendered with tool outputs.")
+    tool_output_tokens: int = Field(description="Of which tool outputs (RESULT blocks).")
+    num_tool_output_references: int
+    max_reference_distance: int
+    max_dependency_distance: int = Field(description="Largest context_dependencies distance.")
+
+
 class Conversation(BaseModel):
     conversation_id: str = Field(description="Unique id, e.g. LoCoSQL_0042.")
     version: str = Field(description="Dataset format version.")
-    db_id: str = Field(description="Spider/CoSQL database the conversation queries.")
+    db_id: str = Field(description="Database the conversation queries.")
+    db_source: str = Field("spider_cosql", description="spider_cosql (Spider/CoSQL databases) or bird (BIRD dev).")
+    db_domain: str = Field("", description="Business domain from the database catalog (data/catalog).")
+    db_cluster: Optional[int] = Field(None, description="Catalog cluster of related databases.")
     split: Optional[str] = Field(None, description="dev or test; assigned per database so splits share no DB.")
     generator: GeneratorInfo
     plan: PlanInfo
+    stats: ConversationStats
     turns: list[Turn]

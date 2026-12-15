@@ -1,7 +1,7 @@
 """Context strategies: what a Text-to-SQL model sees about the conversation before turn t.
 
-Each strategy turns the history (earlier utterances + the SQL the system produced for them) into a
-context block. Stateful strategies (recursive summary) also update their memory after each turn,
+Each strategy turns the history (earlier utterances + the SQL the system produced for them, and with
+``--results`` the tool output each query returned) into a context block. Stateful strategies (recursive summary) also update their memory after each turn,
 and expose it so summary-constraint recall can be measured.
 
 Names (``--strategy``):
@@ -29,14 +29,14 @@ SUMMARY_PROMPT = """You maintain the running memory of a data-analysis session b
 assistant. The memory will be the ONLY record of the conversation available later, so it must preserve \
 everything needed to continue the analysis: for every line of analysis (topic), the tables involved and \
 every constraint currently in effect (filters with their exact values, joins, groupings, aggregates, \
-sorting, limits), plus which topic is currently active. Drop small talk. Keep it under {max_words} words.
+sorting, limits), plus which topic is currently active. Also keep the specific values from results that the analyst may come back to (names of top/bottom/outlier items, notable categories). Drop small talk. Keep it under {max_words} words.
 
 Current memory:
 {memory}
 
 New exchange:
 USER: {utterance}
-SQL: {sql}
+SQL: {sql}{result}
 
 Return the updated memory only."""
 
@@ -57,6 +57,7 @@ Return only the rewritten question."""
 class Turn:
     utterance: str
     sql: str  # system SQL ("" if none)
+    result: str = ""  # rendered tool output (only with --results)
 
 
 def render_turns(turns: list[tuple[int, Turn]]) -> str:
@@ -64,6 +65,8 @@ def render_turns(turns: list[tuple[int, Turn]]) -> str:
     for i, t in turns:
         out.append(f"[{i}] USER: {t.utterance}")
         out.append(f"    SQL: {t.sql}" if t.sql else "    (no SQL)")
+        if t.result:
+            out.append("    " + t.result)
     return "\n".join(out)
 
 
@@ -107,7 +110,7 @@ class Strategy:
         elif b == "rsum":
             ctx = f"Session memory:\n{self.memory or '(empty)'}\n\nLast exchange:\n{render_turns(idx[-1:])}"
         elif b == "bm25":
-            docs = [_TOK.findall(f"{t.utterance} {t.sql}".lower()) for _, t in idx[:-1]]
+            docs = [_TOK.findall(f"{t.utterance} {t.sql} {t.result}".lower()) for _, t in idx[:-1]]
             picked = []
             if docs:
                 scores = BM25Okapi(docs).get_scores(_TOK.findall(utterance.lower()))
@@ -125,10 +128,11 @@ class Strategy:
             raise AssertionError(b)
         return ctx, utterance
 
-    def update(self, utterance: str, sql: str) -> None:
-        self.history.append(Turn(utterance, sql))
+    def update(self, utterance: str, sql: str, result: str = "") -> None:
+        self.history.append(Turn(utterance, sql, result))
         if self.base == "rsum":
             self.memory = self.llm.generate(
                 SUMMARY_PROMPT.format(max_words=self.max_words, memory=self.memory or "(empty)",
-                                      utterance=utterance, sql=sql or "(no SQL)"),
+                                      utterance=utterance, sql=sql or "(no SQL)",
+                                      result=f"\n{result}" if result else ""),
                 temperature=0, max_tokens=4000).text.strip()

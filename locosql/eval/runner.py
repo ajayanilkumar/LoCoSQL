@@ -16,6 +16,7 @@ from ..atoms import atomize
 from ..datasets import Dialogue
 from ..db import Database, ExecResult, results_match
 from ..llm import LLM
+from ..render import count_tokens, render_result
 from ..state import analyze
 from .judge import judge_summary
 from .metrics import scr, stale_filters, state_pr
@@ -26,16 +27,7 @@ conversation. For the analyst's latest message, write ONE SQLite query that answ
 everything from the conversation that still applies. If the latest message does not ask for data (small \
 talk, thanks, comments), return an empty string as the SQL."""
 
-try:
-    import tiktoken
-
-    _ENC = tiktoken.get_encoding("o200k_base")
-
-    def n_tokens(s: str) -> int:
-        return len(_ENC.encode(s)) if s else 0
-except Exception:  # noqa: BLE001 - tiktoken optional
-    def n_tokens(s: str) -> int:
-        return len(s) // 4
+n_tokens = count_tokens
 
 
 class SQLOut(BaseModel):
@@ -49,6 +41,8 @@ class RunConfig:
     values_per_column: int = 3
     judge_rate: float = 0.0        # fraction of rsum turns also scored by the LLM judge
     max_turns: int | None = None
+    results: bool = False          # history includes each query's tool output (result-bearing histories)
+    result_rows: int = 50          # rows of each tool output shown
 
 
 def _sample(key: str, rate: float) -> bool:
@@ -57,9 +51,20 @@ def _sample(key: str, rate: float) -> bool:
 
 def _labels(d: Dialogue, t: int) -> dict:
     if not d.turn_meta:
-        return {"elliptical": None, "turn_type": None}
+        return {"elliptical": None, "turn_type": None, "tool_ref": None, "tool_ref_distance": None}
     m = d.turn_meta[t]
-    return {"elliptical": m.get("has_elliptical_ref"), "turn_type": m.get("turn_type") or m.get("type")}
+    refs = m.get("tool_output_references") or []
+    return {"elliptical": m.get("has_elliptical_ref"), "turn_type": m.get("turn_type") or m.get("type"),
+            "tool_ref": bool(m.get("references_tool_output")) if "references_tool_output" in m else None,
+            "tool_ref_distance": max((r["distance"] for r in refs), default=None),
+            "tool_ref_style": refs[0]["style"] if refs else None}
+
+
+def _shown(r: ExecResult, rows: int) -> str:
+    """What the analyst sees after the system runs its query."""
+    if not r.ok:
+        return f"ERROR: {r.error}"
+    return render_result(r.columns, [list(x) for x in r.rows[:rows]], len(r.rows), rows)
 
 
 def run_dialogue(d: Dialogue, parser: LLM, cfg: RunConfig, aux: LLM | None = None,
@@ -107,7 +112,11 @@ def run_dialogue(d: Dialogue, parser: LLM, cfg: RunConfig, aux: LLM | None = Non
             rec.update(abstained=not pred, max_distance=0, context_dependent=False, is_switch=False,
                        is_return=False, n_stale=0)
         records.append(rec)
-        strat.update(utt, pred if cfg.history == "pred" else (gold_sql or ""))
+        shown = ""
+        if cfg.results and st.is_sql:
+            shown = _shown(p if cfg.history == "pred" else g, cfg.result_rows) if (pred or cfg.history == "gold") \
+                else ""
+        strat.update(utt, pred if cfg.history == "pred" else (gold_sql or ""), shown)
     return records
 
 

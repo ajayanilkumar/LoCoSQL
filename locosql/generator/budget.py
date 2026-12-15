@@ -5,13 +5,13 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass
 
-# USD per 1M tokens (input, output), standard tier, as listed on 2026-12-15. Prices change: check your
-# provider's pricing page and override them in the run config (budget.price_per_mtok).
-PRICES: dict[str, tuple[float, float]] = {
-    "openai:gpt-5.5": (5.00, 30.00),
-    "openai:gpt-5.4": (2.50, 15.00),
-    "openai:gpt-5.4-mini": (0.75, 4.50),
-    "openai:gpt-5.4-nano": (0.20, 1.25),
+# USD per 1M tokens (input, output, cached input), standard tier, as listed on 2026-12-15. Prices change:
+# check your provider's pricing page and override them in the run config (budget.price_per_mtok).
+PRICES: dict[str, tuple[float, float, float]] = {
+    "openai:gpt-5.5": (5.00, 30.00, 0.50),
+    "openai:gpt-5.4": (2.50, 15.00, 0.25),
+    "openai:gpt-5.4-mini": (0.75, 4.50, 0.075),
+    "openai:gpt-5.4-nano": (0.20, 1.25, 0.02),
 }
 
 
@@ -23,20 +23,24 @@ class BudgetExceeded(RuntimeError):
 class Price:
     input: float
     output: float
+    cached_input: float | None = None   # None: cached input billed like normal input
 
-    def cost(self, input_tokens: int, output_tokens: int) -> float:
-        return (input_tokens * self.input + output_tokens * self.output) / 1e6
+    def cost(self, input_tokens: int, output_tokens: int, cached_input_tokens: int = 0) -> float:
+        cached_rate = self.input if self.cached_input is None else self.cached_input
+        fresh = max(0, input_tokens - cached_input_tokens)
+        return (fresh * self.input + cached_input_tokens * cached_rate + output_tokens * self.output) / 1e6
 
 
 def price_for(model: str, override: dict | None = None) -> Price | None:
     if override:
-        return Price(float(override["input"]), float(override["output"]))
+        c = override.get("cached_input")
+        return Price(float(override["input"]), float(override["output"]), None if c is None else float(c))
     p = PRICES.get(model)
     return Price(*p) if p else None
 
 
 class Budget:
-    """Thread-safe running total. ``check()`` raises once the cap is reached; ``reserve(x)`` says whether a new
+    """Thread-safe running total. ``check()`` raises once the cap is reached; ``fits(x)`` says whether a new
     conversation expected to cost ``x`` still fits."""
 
     def __init__(self, max_usd: float | None, price: Price | None):
@@ -47,8 +51,8 @@ class Budget:
         self.spent = 0.0
         self._lock = threading.Lock()
 
-    def charge(self, input_tokens: int, output_tokens: int) -> float:
-        c = self.price.cost(input_tokens, output_tokens) if self.price else 0.0
+    def charge(self, input_tokens: int, output_tokens: int, cached_input_tokens: int = 0) -> float:
+        c = self.price.cost(input_tokens, output_tokens, cached_input_tokens) if self.price else 0.0
         with self._lock:
             self.spent += c
         return c

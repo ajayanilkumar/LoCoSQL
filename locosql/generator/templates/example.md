@@ -16,8 +16,8 @@
       3. Office Supplies | 12020.0
       4. Appliances | 7400.0
 [4] chitchat | USER: Wow, tech is way ahead this year.
-[5] refine, elliptical, op: result_ref -> RESULT of [3] | thread 0 | USER: Which reps sold the second one?
-    SQL: SELECT DISTINCT rep FROM sales WHERE region = 'West' AND year = 2024 AND amount > 500 AND category = 'Furniture'
+[5] refine, elliptical, op: tool_output_ref (descriptive) | thread 0 | USER: Who's even selling that tiny category at the bottom?
+    SQL: SELECT DISTINCT rep FROM sales WHERE region = 'West' AND year = 2024 AND amount > 500 AND category = 'Appliances'
 [6] new_thread | thread 1 | USER: Different question: who are the managers in the London office?
     SQL: SELECT name, salary FROM employees WHERE role = 'Manager' AND office = 'London'
 [7] refine, elliptical | thread 1 | USER: Just the ones who joined in 2023 or later.
@@ -27,4 +27,6 @@
 ...
 [15] return (restore turn 3), elliptical | thread 0 | USER: Back to those big West sales by category - apply that $$500 filter again and give me just the top one.
     SQL: SELECT category, SUM(amount) FROM sales WHERE region = 'West' AND year = 2024 AND amount > 500 GROUP BY category ORDER BY SUM(amount) DESC LIMIT 1
-[16] chitchat | USER: Thanks, that's what I needed for the Thursday review.
+[16] refine, op: tool_output_ref (named) | thread 0 | USER: Office Supplies was in that breakdown too - who sells those?
+    SQL: SELECT DISTINCT rep FROM sales WHERE region = 'West' AND year = 2024 AND amount > 500 AND category = 'Office Supplies'
+[17] chitchat | USER: Thanks, that's what I needed for the Thursday review.

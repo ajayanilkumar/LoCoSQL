@@ -7,10 +7,13 @@ realize each planned turn as an utterance plus SQL.
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from ..db import Database
+from ..catalog import table_similarity
 from .grounding import profile_table
 
 TURN_TYPES = ("new_thread", "refine", "override", "drop", "return", "chitchat")
@@ -29,15 +32,18 @@ class Dials:
     override_rate: float = 0.12          # "actually make that 2019 instead"
     drop_rate: float = 0.06              # "remove the year filter"
     join_rate: float = 0.5               # probability a thread brings in an FK-joined table
-    result_ref_rate: float = 0.12        # refine turns that point at a value in an earlier result
+    tool_ref_rate: float = 0.12          # refine turns that ask about something seen in an earlier result
+    return_tool_ref_rate: float = 0.3    # return turns that do so (the source is then usually far back)
+    list_rate: float = 0.12              # refine turns that list individual records (large tool outputs)
     min_return_distance: int = 8
+    thread_similarity: float = 0.7       # how often interleaved threads use related tables (data/catalog)
 
     def resolved(self) -> "Dials":
         d = Dials(**asdict(self))
-        if d.num_threads is None:
-            d.num_threads = {20: 2, 30: 3, 40: 3, 50: 4}.get(d.num_turns, max(2, d.num_turns // 12))
+        if d.num_threads is None:  # long sessions revisit topics rather than adding many tables
+            d.num_threads = {20: 2, 30: 3, 40: 3, 50: 4}.get(d.num_turns, min(5, max(2, d.num_turns // 12)))
         if d.num_returns is None:
-            d.num_returns = {20: 1, 30: 2, 40: 3, 50: 3}.get(d.num_turns, max(1, d.num_turns // 15))
+            d.num_returns = {20: 1, 30: 2, 40: 3, 50: 3}.get(d.num_turns, max(1, d.num_turns // 12))
         return d
 
 
@@ -55,7 +61,7 @@ class TurnSpec:
     elliptical: bool = False
     op: str | None = None
     return_to_turn: int | None = None
-    ref_turn: int | None = None          # result_ref: the earlier turn whose displayed result is referenced
+    ref: Any = None                      # tool_output_ref: references.RefTarget, chosen during generation
     note: str = ""
 
 
@@ -68,7 +74,7 @@ class Skeleton:
 
     def to_dict(self) -> dict:
         return {"db_id": self.db_id, "dials": asdict(self.dials), "threads": [asdict(t) for t in self.threads],
-                "turns": [asdict(t) for t in self.turns]}
+                "turns": [{k: v for k, v in asdict(t).items() if k != "ref"} for t in self.turns]}
 
 
 # --------------------------------------------------------------------------------------
@@ -88,18 +94,32 @@ def eligible(db: Database, num_threads: int) -> bool:
     return len(usable_tables(db)) >= num_threads
 
 
-def _plan_threads(db: Database, rng: random.Random, n: int, join_rate: float) -> list[ThreadPlan]:
+def _next_anchor(order: list[str], used: set[str], anchors: list[str], sim: dict, rng: random.Random,
+                 similarity: float) -> str | None:
+    """Next thread anchor. With probability ``similarity`` it is drawn in proportion to its catalog similarity
+    to the anchors so far (related topics, overlapping columns); otherwise the next table in size order."""
+    free = [t for t in order if t not in used]
+    if not free:
+        return None
+    if anchors and sim and rng.random() < similarity:
+        score = [sum(sim.get((t, a), 0.0) for a in anchors) / len(anchors) for t in free]
+        return rng.choices(free, weights=[math.exp(x / 0.15) for x in score])[0]
+    return free[0]
+
+
+def _plan_threads(db: Database, rng: random.Random, n: int, join_rate: float,
+                  similarity: float = 0.0) -> list[ThreadPlan]:
     usable = usable_tables(db)
     rng.shuffle(usable)
     # prefer bigger tables as thread anchors
     usable.sort(key=lambda t: -min(db.tables[t].row_count, 200) * rng.random())
+    sim = table_similarity(db.db_id) if similarity > 0 else {}
     used: set[str] = set()
     plans: list[ThreadPlan] = []
-    for t in usable:
-        if len(plans) == n:
+    while len(plans) < n:
+        t = _next_anchor(usable, used, [p.tables[0] for p in plans], sim, rng, similarity)
+        if t is None:
             break
-        if t in used:
-            continue
         used.add(t)
         plan = ThreadPlan([t])
         if rng.random() < join_rate:
@@ -119,7 +139,7 @@ def _plan_threads(db: Database, rng: random.Random, n: int, join_rate: float) ->
 
 def plan_session(db: Database, rng: random.Random, dials: Dials) -> Skeleton:
     d = dials.resolved()
-    threads = _plan_threads(db, rng, d.num_threads, d.join_rate)
+    threads = _plan_threads(db, rng, d.num_threads, d.join_rate, d.thread_similarity)
     k = len(threads)
     n_chit = max(1, round(d.num_turns * d.chitchat_rate))
     n_sql = d.num_turns - n_chit
@@ -181,13 +201,19 @@ def plan_session(db: Database, rng: random.Random, dials: Dials) -> Skeleton:
                 ell = rng.random() < d.ellipsis_rate
                 op = "join" if (j == join_turn and typ == "refine") else (
                     None if typ != "refine" else rng.choice(SQL_OPS))
-                if typ == "refine" and op != "join" and rng.random() < d.result_ref_rate:
-                    op, ell = "result_ref", True  # "drill into the second one": the value lives in a result
-                if op in ("filter", "having", "result_ref"):
+                if typ == "refine" and op != "join":
+                    r2 = rng.random()
+                    if r2 < d.tool_ref_rate:
+                        op = "tool_output_ref"  # asks about a row seen in an earlier result
+                    elif r2 < d.tool_ref_rate + d.list_rate:
+                        op = "list"             # show the individual records
+                if op in ("filter", "having", "tool_output_ref"):
                     filters += 1
             spec = TurnSpec(index=-1, type=typ, thread=thread, elliptical=ell, op=op)
             if typ == "return":
                 spec.note = "restore_from_segment"
+                if rng.random() < d.return_tool_ref_rate:
+                    spec.op = "tool_output_ref"
             seg.append(spec)
         segments.append((thread, seg))
         sql_specs.extend(seg)

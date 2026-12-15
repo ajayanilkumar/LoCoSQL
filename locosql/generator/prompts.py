@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from string import Template
 
+from ..catalog import context_block
 from .schemas import ChunkDraft, TurnDraft, TurnFix, field_list
 from .skeleton import Skeleton, TurnSpec
 
@@ -45,18 +46,32 @@ def describe_spec(s: TurnSpec, sk: Skeleton) -> str:
         parts.append(f"restore turn {s.return_to_turn}")
     if s.op == "join" and th.join_on:
         parts.append(f"op: bring in {th.tables[1]} via JOIN ON {th.join_on}")
-    elif s.op == "result_ref" and s.ref_turn is not None:
-        parts.append(f"op: result_ref -> point at one value shown in the RESULT of [{s.ref_turn}] without naming it, "
-                     "and filter on that exact value")
+    elif s.op == "tool_output_ref" and s.ref is not None:
+        parts.append(describe_ref(s.ref))
+    elif s.op == "list":
+        parts.append("op: list the individual matching records with several descriptive columns (no aggregation)")
     elif s.op:
         parts.append(f"op: {s.op}")
     parts.append("elliptical: yes" if s.elliptical else "elliptical: no")
     return " | ".join(parts)
 
 
-def format_history(turns: list[dict], full_results: int = 12, keep_full: set[int] | frozenset = frozenset()) -> str:
-    """Conversation with tool outputs. The last ``full_results`` SQL turns (and turns in ``keep_full``) show
-    their result rows; older results are shortened to their header line to bound prompt length."""
+def describe_ref(r) -> str:
+    """The dynamic injection for a tool_output_ref turn (target chosen by references.pick_target)."""
+    where = "a different topic" if r.cross_thread else "this topic"
+    how = (f"DESCRIPTIVE: refer to it by what made it memorable ({r.descriptor}) in your own words, WITHOUT "
+           f"naming {r.value!r}; never by its position in the list" if r.style == "descriptive" else
+           f"NAMED: mention {r.value!r} naturally as something noticed in that result; never by its position")
+    return (f"op: tool_output_ref -> the analyst wants to know more about something they saw in the RESULT of "
+            f"[{r.origin_turn}] ({r.distance} turns ago, {where}): the row {r.row_text}, which {r.descriptor}. "
+            f"{how}. The SQL continues this thread's query and filters on {r.filter_display}")
+
+
+def format_history(turns: list[dict], full_results: int = 12, keep_full: set[int] | frozenset = frozenset(),
+                   preview_rows: int = 5) -> str:
+    """Conversation with tool outputs, compact for the generator: the last ``full_results`` SQL turns (and
+    turns in ``keep_full``) show ``preview_rows`` rows; older results only their header line. (The dataset
+    stores many more rows; the generator does not need them, which keeps generation cheap.)"""
     sql_idx = [t["turn_index"] for t in turns if t.get("output") is not None]
     recent = set(sql_idx[-full_results:]) | set(keep_full)
     out = []
@@ -66,7 +81,7 @@ def format_history(turns: list[dict], full_results: int = 12, keep_full: set[int
         if t.get("sql_query"):
             out.append(f"    SQL: {t['sql_query']}")
         if t.get("output") is not None:
-            text = t["output"].render()
+            text = t["output"].render(preview_rows)
             out.append("    " + (text if t["turn_index"] in recent else text.split("\n", 1)[0]))
     return "\n".join(out) if out else "(conversation starts here)"
 
@@ -83,27 +98,35 @@ def _fields(model) -> str:
 # --------------------------------------------------------------------------------------
 # Prompts
 # --------------------------------------------------------------------------------------
+def setting(sk: Skeleton) -> str:
+    """Business context from the database catalog (empty when the catalog has no descriptions)."""
+    tables = sorted({t for th in sk.threads for t in th.tables})
+    ctx = context_block(sk.db_id, tables)
+    return f"# Setting\n{ctx}\nWrite the analyst's lines in this voice and setting.\n\n" if ctx else ""
+
+
 def chunk_prompt(*, sk: Skeleton, schema_text: str, filters_text: str, history: list[dict], chunk: list[TurnSpec],
-                 conditioned_text: str, full_results: int = 12) -> str:
-    keep = {s.ref_turn for s in chunk if s.ref_turn is not None} | \
+                 conditioned_text: str, full_results: int = 12, preview_rows: int = 5) -> str:
+    keep = {s.ref.origin_turn for s in chunk if s.ref is not None} | \
            {s.return_to_turn for s in chunk if s.return_to_turn is not None}
     return template("chunk").substitute(
-        guide=_static("guide"), example=_static("example"), db_id=sk.db_id, schema=schema_text,
+        guide=_static("guide"), example=_static("example"), setting=setting(sk), db_id=sk.db_id, schema=schema_text,
         filters=filters_text, threads=format_threads(sk),
-        history=format_history(history, full_results, keep), conditioned=conditioned_text or "  (no thread has a query yet)",
+        history=format_history(history, full_results, keep, preview_rows), conditioned=conditioned_text or "  (no thread has a query yet)",
         n=len(chunk), plan="\n".join(describe_spec(s, sk) for s in chunk),
         indices=[s.index for s in chunk], fields=_fields(TurnDraft),
     )
 
 
 def repair_prompt(*, sk: Skeleton, schema_text: str, history: list[dict], spec: TurnSpec, turn: dict, code: str,
-                  problem: str, observed: str, conditioned_text: str, full_results: int = 12) -> str:
-    keep = {x for x in (spec.ref_turn, spec.return_to_turn) if x is not None}
+                  problem: str, observed: str, conditioned_text: str, full_results: int = 12,
+                  preview_rows: int = 5) -> str:
+    keep = {x for x in (spec.ref.origin_turn if spec.ref else None, spec.return_to_turn) if x is not None}
     style = ("elliptical (relying on the conversation, not restating inherited values)" if spec.elliptical
              else "explicit")
     return template("repair").substitute(
-        guide=_static("guide"), db_id=sk.db_id, schema=schema_text,
-        history=format_history(history, full_results, keep), plan=describe_spec(spec, sk),
+        guide=_static("guide"), setting=setting(sk), db_id=sk.db_id, schema=schema_text,
+        history=format_history(history, full_results, keep, preview_rows), plan=describe_spec(spec, sk),
         user_query=turn["user_query"], sql_query=turn["sql_query"], observed=observed, code=code, problem=problem,
         conditioned=conditioned_text or "  (none)", style=style, fields=_fields(TurnFix),
     )

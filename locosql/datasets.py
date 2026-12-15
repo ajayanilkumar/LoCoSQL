@@ -45,7 +45,7 @@ def load_locosql(path: Path | str, source: str = "LoCoSQL") -> list[Dialogue]:
             id=c["conversation_id"], source=source, db_id=c["db_id"],
             utterances=[t["user_query"] for t in turns],
             sqls=[None if t.get("is_chitchat") or not t.get("sql_query") else t["sql_query"] for t in turns],
-            meta={k: c[k] for k in ("split", "generator", "plan") if k in c},
+            meta={k: c[k] for k in ("split", "generator", "plan", "db_source", "db_domain", "stats") if k in c},
             turn_meta=turns))
     return out
 
@@ -158,6 +158,9 @@ REGISTRY: dict[str, Callable[[], list[Dialogue]]] = {
 
 
 def load(name: str) -> list[Dialogue]:
+    """A registered dataset name, or the path of any generated LoCoSQL ``.jsonl`` file."""
+    if name not in REGISTRY and name.endswith(".jsonl") and Path(name).exists():
+        return load_locosql(name, f"LoCoSQL ({Path(name).stem})")
     if name not in REGISTRY:
-        raise KeyError(f"unknown dataset {name}; choose from {sorted(REGISTRY)}")
+        raise KeyError(f"unknown dataset {name}; choose from {sorted(REGISTRY)} or pass a .jsonl path")
     return REGISTRY[name]()

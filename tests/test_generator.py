@@ -1,6 +1,7 @@
 """Offline tests of the generator: grounding, verifier, prompts, config, budget and a scripted end-to-end run."""
 
 import json
+import random
 import re
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from locosql.generator.grounding import candidate_filters, conditioned_filters, 
 from locosql.generator.pipeline import GenConfig, Generator
 from locosql.generator.schemas import Conversation
 from locosql.generator.skeleton import Dials
+from locosql.generator.references import pick_target, salient_rows
 from locosql.generator.verifier import Verifier
 
 pytestmark = pytest.mark.skipif(not (DEFAULT_DB_ROOT / "world_1").exists(), reason="CoSQL DBs not downloaded")
@@ -78,17 +80,28 @@ def test_verifier_noop_edit(world):
     assert verdict.code == "noop_edit"
 
 
-def test_verifier_result_reference(world):
+def test_verifier_tool_output_reference(world):
     v = Verifier(world)
-    h = [_hist(v, 0, "SELECT Name, Population FROM country WHERE Continent = 'Asia' ORDER BY Population DESC")]
-    second = h[0]["output"].rows[1][0]  # 'India'
-    kw = dict(turn_type="refine", thread=0, thread_tables=["country", "city"], history=h, ref_turn=0)
-    sql = f"SELECT T1.Name FROM city AS T1 JOIN country AS T2 ON T1.CountryCode = T2.Code WHERE T2.Name = '{second}'"
-    ok = v.verify(user_query="which cities does the second one have?", sql=sql, **kw)
-    assert ok.ok and ok.result_ref == {"value": second, "origin_turn": 0, "row": 1, "column": "Name"}
-    assert v.verify(user_query=f"cities in {second}?", sql=sql, **kw).code == "result_ref_leaked"
-    assert v.verify(user_query="cities of the big one", sql="SELECT Name FROM city WHERE Population > 9000000",
-                    **kw).code == "result_ref_missing"
+    h = [_hist(v, 0, "SELECT Name, LifeExpectancy FROM country WHERE Continent = 'Asia' ORDER BY Population DESC")]
+    h[0]["user_query"], h[0]["literals"] = "asian countries by size", {"asia"}
+    ref = pick_target(world, turn_index=20, thread=1, thread_tables=["city", "country"], history=h,
+                      base_sql="SELECT T1.Name FROM city AS T1 JOIN country AS T2 ON T1.CountryCode = T2.Code",
+                      rng=random.Random(0), distance_weights={"far": 1.0}, named_rate=0.0)
+    assert ref is not None and ref.distance == 20 and ref.cross_thread and ref.style == "descriptive"
+    assert ref.descriptor and "highest" in ref.descriptor or "lowest" in ref.descriptor or "only" in ref.descriptor
+    sql = ("SELECT T1.Name FROM city AS T1 JOIN country AS T2 ON T1.CountryCode = T2.Code WHERE "
+           + ref.filter_sql.replace('"T2"', "T2").replace('"Name"', "Name"))
+    kw = dict(turn_type="refine", thread=1, thread_tables=["country", "city"], history=h, ref=ref)
+    assert v.verify(user_query="cities of that long-lived one from before?", sql=sql, **kw).ok
+    assert v.verify(user_query=f"cities in {ref.value}?", sql=sql, **kw).code == "tool_ref_leaked"
+    assert v.verify(user_query="cities of that one", sql="SELECT T1.Name FROM city AS T1 JOIN country AS T2 ON "
+                    "T1.CountryCode = T2.Code WHERE T1.Population > 9000000", **kw).code == "tool_ref_missing"
+
+
+def test_salient_rows_are_properties_not_positions():
+    rows = [["Dutch", 5.3], ["English", 9.5], ["Papiamento", 76.7], ["Spanish", 7.4]]
+    got = {i: d for i, d, _ in salient_rows(["Language", "Percentage"], rows)}
+    assert "highest Percentage" in got[2] and "lowest Percentage" in got[0]
 
 
 # ---- prompts, config, budget --------------------------------------------------------
@@ -99,8 +112,8 @@ def test_templates_render_without_placeholders():
 
 
 def test_config_loads_with_overrides():
-    cfg = load_config(CONFIGS / "pilot.yaml", ["n=3", "budget.max_usd=0.5", "dials.result_ref_rate=0.2"])
-    assert cfg.n == 3 and cfg.budget.max_usd == 0.5 and cfg.dials.result_ref_rate == 0.2
+    cfg = load_config(CONFIGS / "gonogo_spider.yaml", ["n=3", "budget.max_usd=0.5", "dials.tool_ref_rate=0.2"])
+    assert cfg.n == 3 and cfg.budget.max_usd == 0.5 and cfg.dials.tool_ref_rate == 0.2
     assert cfg.price().cost(1_000_000, 1_000_000) == pytest.approx(5.25)
     for p in CONFIGS.glob("*.yaml"):
         load_config(p)
@@ -121,22 +134,9 @@ def test_budget_stops():
 PLAN = re.compile(r"^\[(\d+)\] (\w+)(?: \| thread (\d+) \(tables: (\w+))?(.*)$", re.M)
 
 
-def _result_value(prompt: str, ref: int):
-    """A (column, value) shown in turn ``ref``'s RESULT block that its SQL does not already contain."""
-    hist = prompt.split("# Conversation so far")[1].split("# Filters that still")[0]
-    block = hist.split(f"\n[{ref}] ", 1)[1].split("\n[")[0]
-    sql = " ".join(re.findall(r"SQL: (.*)", hist))  # avoid any value already in the SQL state
-    cols = re.search(r"RESULT \(\d+ rows?\): (.*)", block).group(1).split(" | ")
-    for row in re.findall(r"^\s+\d+\. (.*)$", block, re.M)[1:] + re.findall(r"^\s+\d+\. (.*)$", block, re.M)[:1]:
-        for col, val in zip(cols, row.split(" | ")):
-            if val != "NULL" and not val.endswith("...") and f"'{val}'" not in sql and f" {val}" not in sql:
-                return col, val
-    raise AssertionError("no usable value")
-
-
 class ScriptedLLM(L.LLM):
     """Writes trivially valid SQL for each planned turn; the first SQL turn is broken to exercise repair;
-    result_ref turns filter on a value read from the RESULT block shown in the prompt."""
+    tool_output_ref turns use the filter injected into their plan line."""
     provider = "scripted"
 
     def __init__(self):
@@ -146,12 +146,16 @@ class ScriptedLLM(L.LLM):
     def _sql(self, prompt: str, typ: str, table: str, rest: str) -> str:
         if typ == "chitchat":
             return ""
-        m = re.search(r"RESULT of \[(\d+)\]", rest)
-        if m:
-            col, val = _result_value(prompt, int(m.group(1)))
-            return f"SELECT * FROM {table} WHERE \"{col}\" = '{val}'" if not val.isdigit() else \
-                f"SELECT * FROM {table} WHERE \"{col}\" = {val}"
-        return f"SELECT * FROM {table}"
+        base = f"SELECT * FROM {table}"
+        k = re.search(r"restore turn (\d+)", rest)
+        if k:  # a return reproduces the target turn's SQL
+            hist = prompt.split("# Conversation so far")[1]
+            found = re.search(rf"\n\[{k.group(1)}\] [^\n]*\n    SQL: ([^\n]*)", hist)
+            base = found.group(1) if found else base  # target written in this same chunk
+        m = re.search(r"filters on (\w+)\.(\w+) = (.+?) \| elliptical", rest)
+        if m:  # the injected tool-output reference
+            return f"{base} {'AND' if ' WHERE ' in base else 'WHERE'} {m.group(1)}.{m.group(2)} = {m.group(3)}"
+        return base
 
     def _call(self, messages, system, schema, temperature, max_tokens, **kw):
         prompt = messages[-1]["content"]
@@ -173,21 +177,58 @@ class ScriptedLLM(L.LLM):
 
 def test_generate_end_to_end():
     budget = Budget(None, Price(1.0, 1.0))
-    gen = Generator(ScriptedLLM(), GenConfig(chunk_size=8), budget=budget)
-    conv = gen.generate("t0", "world_1", Dials(num_turns=30, result_ref_rate=0.5), seed=3)
+    gen = Generator(ScriptedLLM(), GenConfig(chunk_size=8, dataset_rows=20), budget=budget)
+    conv = gen.generate("t0", "world_1", Dials(num_turns=40, tool_ref_rate=0.4, return_tool_ref_rate=1.0), seed=3)
     Conversation.model_validate(conv)
     turns = conv["turns"]
-    assert [t["turn_index"] for t in turns] == list(range(30))
+    assert [t["turn_index"] for t in turns] == list(range(40))
     assert conv["generator"]["repairs"] >= 1 and "parse_error" in turns[0]["repair_log"] + turns[1]["repair_log"]
     assert conv["generator"]["usage"]["calls"] > 0 and conv["generator"]["usage"]["cost_usd"] > 0
     sql_turns = [t for t in turns if not t["is_chitchat"]]
-    assert all(t["result"]["num_rows"] > 0 and t["result"]["rows"] and t["result"]["columns"] for t in sql_turns)
+    assert all(t["result"]["num_rows"] > 0 and 0 < len(t["result"]["rows"]) <= 20 for t in sql_turns)
     assert all(t["sql_query"] == "" and t["result"] is None for t in turns if t["is_chitchat"])
     assert any(t["turn_type"] == "return" and t["return_to_turn"] is not None for t in turns)
-    refs = [t for t in turns if t["result_dependencies"]]
-    assert refs, "expected at least one verified result reference"
+    # tool-output references: value comes from the referenced result and from no earlier SQL or utterance
+    refs = [t for t in turns if t["references_tool_output"]]
+    assert refs, "expected at least one verified tool-output reference"
     for t in refs:
-        d = t["result_dependencies"][0]
-        origin = turns[d["origin_turn"]]["result"]
-        assert origin["rows"][d["row"]][origin["columns"].index(d["column"])] == d["value"]
-        assert d["distance"] == t["turn_index"] - d["origin_turn"] >= 1
+        r = t["tool_output_references"][0]
+        origin = turns[r["origin_turn"]]["result"]
+        assert origin["rows"][r["row"]][origin["columns"].index(r["column"])] == r["value"]
+        assert r["distance"] == t["turn_index"] - r["origin_turn"] >= 1
+        earlier = " ".join(x["sql_query"] for x in turns[:t["turn_index"]])
+        assert f"'{r['value']}'" not in earlier
+    # context length grows monotonically and matches the stats
+    ctx = [t["context_tokens"] for t in turns]
+    assert ctx == sorted(ctx) and ctx[0] == 0 and conv["stats"]["total_tokens"] > ctx[-1]
+    assert 0 < conv["stats"]["tool_output_tokens"] < conv["stats"]["total_tokens"]
+
+
+# ---- catalog ------------------------------------------------------------------------
+def test_catalog_similarity_and_clusters():
+    from locosql.catalog import _tfidf, cluster
+
+    v = _tfidf(["driver standings points wins", "constructor standings points wins", "circuit location country"])
+    sim = v @ v.T
+    assert sim[0, 1] > sim[0, 2]
+    labels = cluster(v, threshold=0.95)
+    assert labels[0] == labels[1] != labels[2]
+
+
+def test_thread_similarity_dial_prefers_related_tables():
+    from locosql.catalog import table_similarity
+    from locosql.generator.skeleton import plan_session
+
+    if not table_similarity("formula_1"):
+        pytest.skip("no catalog or BIRD databases")
+    db = Database("formula_1")
+    sim = table_similarity("formula_1")
+
+    def mean_sim(s):
+        vals = []
+        for seed in range(25):
+            a = [t.tables[0] for t in plan_session(db, random.Random(seed), Dials(num_turns=40, thread_similarity=s)).threads]
+            vals += [sim[(x, y)] for i, x in enumerate(a) for y in a[i + 1:]]
+        return sum(vals) / len(vals)
+
+    assert mean_sim(1.0) > mean_sim(0.0)

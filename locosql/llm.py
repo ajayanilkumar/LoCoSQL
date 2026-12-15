@@ -70,6 +70,7 @@ class Usage:
     cached_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_input_tokens: int = 0     # of input_tokens, served from the provider's prompt cache (cheaper)
 
 
 class UsageTracker:
@@ -77,7 +78,7 @@ class UsageTracker:
         self._lock = threading.Lock()
         self.by_model: dict[str, Usage] = {}
 
-    def add(self, model: str, inp: int, out: int, cached: bool) -> None:
+    def add(self, model: str, inp: int, out: int, cached: bool, cached_inp: int = 0) -> None:
         with self._lock:
             u = self.by_model.setdefault(model, Usage())
             u.calls += 1
@@ -85,6 +86,7 @@ class UsageTracker:
             if not cached:
                 u.input_tokens += inp
                 u.output_tokens += out
+                u.cached_input_tokens += cached_inp
 
     def summary(self) -> dict[str, dict[str, int]]:
         return {m: vars(u).copy() for m, u in self.by_model.items()}
@@ -99,8 +101,9 @@ class LLMResponse:
     parsed: Any = None
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_input_tokens: int = 0     # prompt-cache hits reported by the provider (billed at a discount)
     model: str = ""
-    cached: bool = False
+    cached: bool = False             # served from our on-disk cache (not billed at all)
     raw: dict = field(default_factory=dict)
 
 
@@ -135,6 +138,12 @@ def _extract_json(text: str) -> Any:
 def _schema_instruction(schema: type[BaseModel]) -> str:
     return ("Respond with a single JSON object (no prose, no code fences) that validates against this "
             f"JSON schema:\n{json.dumps(schema.model_json_schema())}")
+
+
+def _openai_cached(r: Any) -> int:
+    """Prompt tokens served from OpenAI's automatic prompt cache (usage.prompt_tokens_details.cached_tokens)."""
+    details = getattr(getattr(r, "usage", None), "prompt_tokens_details", None)
+    return int(getattr(details, "cached_tokens", 0) or 0)
 
 
 def _is_reasoning_model(model: str) -> bool:
@@ -186,7 +195,8 @@ class LLM(ABC):
             return resp
 
         resp = self._generate_with_validation(messages, system, schema, temperature, max_tokens, kwargs)
-        USAGE.add(self.spec, resp.input_tokens, resp.output_tokens, cached=False)
+        USAGE.add(self.spec, resp.input_tokens, resp.output_tokens, cached=False,
+                  cached_inp=resp.cached_input_tokens)
         if self.use_cache:
             self._cache_put(key, {"text": resp.text, "input_tokens": resp.input_tokens,
                                   "output_tokens": resp.output_tokens, "model": self.spec})
@@ -289,7 +299,8 @@ class OpenAILLM(LLM):
                 msg = r.choices[0].message
                 return LLMResponse(text=msg.content or "", parsed=msg.parsed, model=self.spec,
                                    input_tokens=r.usage.prompt_tokens if r.usage else 0,
-                                   output_tokens=r.usage.completion_tokens if r.usage else 0)
+                                   output_tokens=r.usage.completion_tokens if r.usage else 0,
+                                   cached_input_tokens=_openai_cached(r))
             except Exception as e:  # noqa: BLE001 - schema not strict-compatible etc. -> JSON mode
                 if _is_retryable(e):
                     raise
@@ -310,7 +321,8 @@ class OpenAILLM(LLM):
                 raise
         return LLMResponse(text=r.choices[0].message.content or "", model=self.spec,
                            input_tokens=r.usage.prompt_tokens if r.usage else 0,
-                           output_tokens=r.usage.completion_tokens if r.usage else 0)
+                           output_tokens=r.usage.completion_tokens if r.usage else 0,
+                           cached_input_tokens=_openai_cached(r))
 
 
 # --------------------------------------------------------------------------------------

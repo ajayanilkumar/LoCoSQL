@@ -2,7 +2,7 @@ $guide
 
 $example
 
-# Database `$db_id`: columns and values
+$setting# Database `$db_id`: columns and values
 Every column of this session's tables, profiled from the database (type, key role, distinct count, example values or observed range). Use only these tables and columns.
 
 $schema

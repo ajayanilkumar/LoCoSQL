@@ -1,19 +1,19 @@
 """Execution verifier: runs every generated gold query and decides whether the turn is acceptable.
 
-Checks, in order (the first failure is reported back to the LLM as a repair instruction):
+Checks, in order (the first failure goes back to the LLM as a repair instruction):
 
-    empty_sql            a data turn without SQL
-    parse_error          not a single valid SQLite query (prose, code fences, two statements, ...)
-    exec_error           SQLite raises an error
-    empty_result         no rows, or only NULLs
-    foreign_table        uses a table outside the turn's thread
-    return_mismatch      a return turn does not restore the target turn's state
-    noop_edit            a refine/override/drop leaves the result unchanged
-    result_ref_missing   a result-reference turn does not use a value shown in the referenced result
-    result_ref_leaked    ... or names that value in the utterance instead of pointing at it
+    empty_sql             a data turn without SQL
+    parse_error           not a single valid SQLite query (prose, code fences, two statements, ...)
+    exec_error            SQLite raises an error
+    empty_result          no rows, or only NULLs
+    foreign_table         uses a table outside the turn's thread
+    return_mismatch       a return turn does not restore the target turn's state
+    noop_edit             a refine/override/drop leaves the result unchanged
+    tool_ref_missing      a tool-output reference does not filter on the referenced value
+    tool_ref_leaked       a *descriptive* reference names the value instead of describing it
 
-On success the verdict carries the tool output that later turns (and the dataset) see: column names, the
-first rows, the row count and an order-insensitive hash.
+On success the verdict carries the tool output: column names, up to ``keep_rows`` rows (stored in the
+dataset and shown in long-context histories), the row count and an order-insensitive hash.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any
 
 from ..atoms import atomize, kind, literals
 from ..db import Database, _norm_val
+from ..render import render_result
 
 EDIT_TYPES = ("refine", "override", "drop")
 
@@ -32,20 +33,13 @@ EDIT_TYPES = ("refine", "override", "drop")
 @dataclass
 class ToolOutput:
     columns: list[str]
-    rows: list[list[Any]]        # first ``preview_rows`` rows, JSON-safe values
+    rows: list[list[Any]]        # first ``keep_rows`` rows, JSON-safe
     num_rows: int
-    hash: str                    # order-insensitive hash of all rows
-    signature: str               # order-sensitive hash (no-op detection)
+    hash: str                    # order-insensitive hash of ALL rows
+    signature: str               # order-sensitive hash of ALL rows (no-op detection)
 
-    def render(self, max_cell: int = 40) -> str:
-        """Compact text form used in prompts and result-bearing histories."""
-        def cell(v: Any) -> str:
-            s = "NULL" if v is None else str(v)
-            return s if len(s) <= max_cell else s[:max_cell - 3] + "..."
-        head = " | ".join(self.columns)
-        body = "\n".join(f"      {i + 1}. " + " | ".join(cell(v) for v in r) for i, r in enumerate(self.rows))
-        more = f"\n      ... ({self.num_rows - len(self.rows)} more rows)" if self.num_rows > len(self.rows) else ""
-        return f"RESULT ({self.num_rows} row{'s' if self.num_rows != 1 else ''}): {head}\n{body}{more}"
+    def render(self, max_rows: int | None = None) -> str:
+        return render_result(self.columns, self.rows, self.num_rows, max_rows, max_cell=40)
 
 
 @dataclass
@@ -55,7 +49,6 @@ class Verdict:
     message: str = ""
     output: ToolOutput | None = None
     atoms: set[str] = field(default_factory=set)
-    result_ref: dict | None = None   # {value, origin_turn, row, column}
 
 
 def _json_safe(v: Any) -> Any:
@@ -70,38 +63,41 @@ def _norm_sql(s: str) -> str:
     return re.sub(r"\s+", " ", s.strip().rstrip(";")).lower()
 
 
-def _norm_lit(v: Any) -> str:
-    v = _norm_val(v)
-    return str(v).strip().lower()
+def norm_literal(v: Any) -> str:
+    return " ".join(str(_norm_val(v)).split()).lower()
+
+
+def sql_literals(sql: str, schema: dict, kinds: tuple[str, ...] = ("where", "having")) -> set[str]:
+    """Normalized literals of the WHERE/HAVING atoms of ``sql``."""
+    return {norm_literal(x) for a in (atomize(sql, schema) or set()) if kind(a) in kinds for x in literals(a)}
 
 
 class Verifier:
-    def __init__(self, db: Database, preview_rows: int = 5, timeout_s: float = 10.0):
+    def __init__(self, db: Database, keep_rows: int = 50, timeout_s: float = 10.0):
         self.db = db
-        self.preview_rows = preview_rows
+        self.keep_rows = keep_rows
         self.timeout_s = timeout_s
         self.schema = db.column_map()
 
-    # ------------------------------------------------------------------------------
     def run(self, sql: str) -> tuple[ToolOutput | None, str | None]:
-        """Execute ``sql``; return (tool output, None) or (None, error message)."""
+        """Execute ``sql``; return (tool output, None), (tool output, "empty") or (None, error message)."""
         res = self.db.execute(sql, timeout_s=self.timeout_s)
         if not res.ok:
             return None, res.error
         norm = [tuple(_norm_val(v) for v in r) for r in res.rows]
         out = ToolOutput(
             columns=list(res.columns),
-            rows=[[_json_safe(v) for v in r] for r in res.rows[:self.preview_rows]],
+            rows=[[_json_safe(v) for v in r] for r in res.rows[:self.keep_rows]],
             num_rows=len(res.rows),
             hash=hashlib.sha1("\n".join(sorted(repr(r) for r in norm)).encode()).hexdigest()[:16],
             signature=hashlib.sha1(repr(norm).encode()).hexdigest()[:16],
         )
-        return out, None if not res.empty else "empty"
+        return out, "empty" if res.empty else None
 
-    # ------------------------------------------------------------------------------
     def verify(self, *, turn_type: str, thread: int | None, thread_tables: list[str], user_query: str, sql: str,
-               history: list[dict], return_to_turn: int | None = None, ref_turn: int | None = None) -> Verdict:
-        """``history``: earlier verified turns as dicts with turn_index, thread, sql_query, output (ToolOutput)."""
+               history: list[dict], return_to_turn: int | None = None, ref=None) -> Verdict:
+        """``history``: earlier verified turns (turn_index, thread, sql_query, output).
+        ``ref``: the :class:`references.RefTarget` this turn must use, if any."""
         sql = sql.strip().rstrip(";")
         if not sql:
             return Verdict(False, "empty_sql", "The SQL query is empty but this is not a chitchat turn.")
@@ -143,36 +139,15 @@ class Verifier:
                                "constraint). Make a real change: different rows, columns, grouping or order.",
                                output=out, atoms=atoms)
 
-        ref = None
-        if ref_turn is not None and ref_turn in by_idx and by_idx[ref_turn].get("output"):
-            state = next((h for h in reversed(history) if h.get("thread") == thread and h.get("output")), None)
-            ref, problem = self._check_result_ref(by_idx[ref_turn], atoms, user_query,
-                                                  state["sql_query"] if state else "")
-            if problem:
-                return Verdict(False, problem[0], problem[1], output=out, atoms=atoms)
-        return Verdict(True, output=out, atoms=atoms, result_ref=ref)
-
-    # ------------------------------------------------------------------------------
-    def _check_result_ref(self, ref: dict, atoms: set[str], utterance: str, state_sql: str):
-        """The SQL must use a value shown in the referenced turn's rows that is not already part of the SQL
-        state (the referenced query or the thread's current query): it must come from the tool output."""
-        shown: dict[str, tuple[int, str, Any]] = {}
-        for i, row in enumerate(ref["output"].rows):
-            for col, v in zip(ref["output"].columns, row):
-                if v is not None:
-                    shown.setdefault(_norm_lit(v), (i, col, v))
-        ref_lits = {_norm_lit(x) for q in (ref["sql_query"], state_sql)
-                    for a in (atomize(q, self.schema) or set()) for x in literals(a)}
-        used = [x for a in atoms if kind(a) in ("where", "having") for x in literals(a)]
-        hits = [(x, shown[_norm_lit(x)]) for x in used if _norm_lit(x) in shown and _norm_lit(x) not in ref_lits]
-        if not hits:
-            return None, ("result_ref_missing",
-                          "This turn must refer to a specific value SHOWN in the result of the referenced turn "
-                          f"(e.g. 'the second one', 'that top {ref['output'].columns[0]}') and its SQL must filter on "
-                          "that exact value.")
-        _, (row, col, value) = hits[0]
-        if len(str(value)) >= 3 and str(value).lower() in utterance.lower():
-            return None, ("result_ref_leaked",
-                          f"The utterance names the value {value!r}. Point at it instead, by position or role in "
-                          "the earlier result ('the second one', 'the biggest of those'), without naming it.")
-        return {"value": value, "origin_turn": ref["turn_index"], "row": row, "column": col}, None
+        if ref is not None:
+            if norm_literal(ref.value) not in sql_literals(sql, self.schema):
+                return Verdict(False, "tool_ref_missing",
+                               f"This turn is about {ref.column} = {ref.value!r} from an earlier result; the SQL must "
+                               f"filter on it ({ref.filter_display}).", output=out, atoms=atoms)
+            if ref.style == "descriptive" and len(str(ref.value)) >= 3 \
+                    and str(ref.value).lower() in user_query.lower():
+                return Verdict(False, "tool_ref_leaked",
+                               f"The utterance names {ref.value!r}. Describe it instead, the way an analyst "
+                               f"remembers it from the earlier result ({ref.descriptor}), without naming it.",
+                               output=out, atoms=atoms)
+        return Verdict(True, output=out, atoms=atoms)
