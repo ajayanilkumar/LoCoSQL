@@ -11,6 +11,7 @@ import random
 from dataclasses import asdict, dataclass, field
 
 from ..db import Database
+from .grounding import profile_table
 
 TURN_TYPES = ("new_thread", "refine", "override", "drop", "return", "chitchat")
 SQL_OPS = ("filter", "filter", "filter", "projection", "aggregate", "group_by", "order_limit", "having",
@@ -28,6 +29,7 @@ class Dials:
     override_rate: float = 0.12          # "actually make that 2019 instead"
     drop_rate: float = 0.06              # "remove the year filter"
     join_rate: float = 0.5               # probability a thread brings in an FK-joined table
+    result_ref_rate: float = 0.12        # refine turns that point at a value in an earlier result
     min_return_distance: int = 8
 
     def resolved(self) -> "Dials":
@@ -53,6 +55,7 @@ class TurnSpec:
     elliptical: bool = False
     op: str | None = None
     return_to_turn: int | None = None
+    ref_turn: int | None = None          # result_ref: the earlier turn whose displayed result is referenced
     note: str = ""
 
 
@@ -69,8 +72,16 @@ class Skeleton:
 
 
 # --------------------------------------------------------------------------------------
-def usable_tables(db: Database, min_rows: int = 15, min_cols: int = 3) -> list[str]:
-    return [n for n, t in db.tables.items() if t.row_count >= min_rows and len(t.columns) >= min_cols]
+def analytic_columns(db: Database, table: str) -> int:
+    """Columns an analyst can explore: measures, dates, categories or names (not keys), with >= 2 values."""
+    return sum(1 for p in profile_table(db, table)
+               if p.role in ("numeric", "date", "categorical", "text") and p.n_distinct >= 2)
+
+
+def usable_tables(db: Database, min_rows: int = 15, min_cols: int = 3, min_analytic: int = 2) -> list[str]:
+    """Thread anchors: big enough to explore and not a pure key/junction table."""
+    return [n for n, t in db.tables.items() if t.row_count >= min_rows and len(t.columns) >= min_cols
+            and analytic_columns(db, n) >= min_analytic]
 
 
 def eligible(db: Database, num_threads: int) -> bool:
@@ -170,7 +181,9 @@ def plan_session(db: Database, rng: random.Random, dials: Dials) -> Skeleton:
                 ell = rng.random() < d.ellipsis_rate
                 op = "join" if (j == join_turn and typ == "refine") else (
                     None if typ != "refine" else rng.choice(SQL_OPS))
-                if op in ("filter", "having"):
+                if typ == "refine" and op != "join" and rng.random() < d.result_ref_rate:
+                    op, ell = "result_ref", True  # "drill into the second one": the value lives in a result
+                if op in ("filter", "having", "result_ref"):
                     filters += 1
             spec = TurnSpec(index=-1, type=typ, thread=thread, elliptical=ell, op=op)
             if typ == "return":

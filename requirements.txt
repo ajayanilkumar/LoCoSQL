@@ -8,6 +8,7 @@ scipy>=1.11
 tqdm>=4.66
 rank_bm25>=0.2.2
 openai>=1.40
+pyyaml>=6.0
 # Optional providers
 anthropic>=0.40
 google-genai>=1.0

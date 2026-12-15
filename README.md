@@ -22,7 +22,7 @@ locosql/                 # Python package
   llm.py                 # provider-agnostic LLM client (structured output, cache, retries, usage)
   db.py atoms.py state.py  # SQLite utils, canonical SQL atoms, dialogue-state analysis
   datasets.py            # loaders: LoCoSQL, SParC, CoSQL, MMSQL, Lost-in-Conv., BIRD-Interact, LoCoMo
-  generation/            # v1 generator (plan -> realize -> validate -> annotate)
+  generator/             # v1 generator: configs, schemas, prompt templates, grounding, verifier (see its README)
   eval/                  # evaluation harness (context strategies + metrics + CLI)
   analysis/              # cross-dataset statistics (Table 1), ellipsis classifier
 results/tables/          # paper tables (committed); results/raw/ is gitignored
@@ -121,27 +121,25 @@ host (`openrouter:`, `together:`, `groq:`, `deepseek:`, `fireworks:`, `mistral:`
 
 ## Generating LoCoSQL (v1)
 
+Everything lives in [`locosql/generator/`](locosql/generator/README.md). A YAML config is the input. The
+output is JSONL whose fields are defined in `locosql/generator/schemas.py`.
+
 ```bash
-python -m locosql.generation.cli --plan-only --n 2                      # inspect session plans, no LLM calls
-python -m locosql.generation.cli --model openai:<model> --n 400 --workers 8 \
-    --out data/locosql/v1/locosql_v1.jsonl                               # resumable; logs usage to *.meta.json
+C=locosql/generator/configs/pilot.yaml
+python -m locosql.generator.cli plan     --config $C   # session plans (offline)
+python -m locosql.generator.cli preview  --config $C   # exact prompt sent to the API (offline)
+python -m locosql.generator.cli estimate --config $C   # tokens and USD (offline)
+python -m locosql.generator.cli run      --config $C   # generate; hard stop at budget.max_usd
+python -m locosql.generator.cli verify   data/locosql/v1/pilot.jsonl   # re-execute all gold SQL (offline)
 ```
 
-1. **Plan** (`generation/skeleton.py`): the session's discourse structure is planned in code. It picks
-   threads over FK-connected tables, returns to earlier threads (mean distance ~14 turns), chitchat,
-   override and drop edits, and which turns are elliptical. Settings: `--lengths`, `--chitchat-rate`,
-   `--ellipsis-rate`, `--join-rate`.
-2. **Realize** (`generation/prompts.py`): the LLM writes utterances and gold SQL chunk by chunk, given
-   the schema **with sampled column values** and the conversation so far.
-3. **Validate** (`generation/generator.py`): every SQL turn must parse, execute, return a **non-empty**
-   result, use only its thread's tables, and (for returns) restore the target state. Failing turns are
-   repaired; failing chunks are regenerated.
-4. **Annotate** (`state.py`): deterministic state atoms, context dependencies with origin turn and
-   distance, threads, switches and returns.
-
-v1 turns add `turn_type`, `thread_id`, `return_to_turn`, `planned_elliptical`, `state_atoms`,
-`context_dependencies` ([{atom, origin_turn, distance}]), `is_topic_switch`, `is_return` and `result`
-(row count + hash) to the v0 fields. `legacy/generate_v0.ipynb` is the notebook that produced v0.
+The session structure is planned in code: threads, returns, chitchat, overrides, drops, elliptical turns
+and result references. The prompt is grounded in the database, with column profiles (values and ranges) and
+WHERE clauses that were executed and still return rows on each thread's current query. The LLM writes
+utterances and gold SQL while seeing each earlier query's **result**. A verifier executes every query and
+sends failures back for repair: empty results, wrong tables, unrestored returns, no-op edits, and result
+references that don't use a value from the earlier result. Each turn stores its tool output and its context
+and result dependencies with distances. `legacy/generate_v0.ipynb` is the notebook that produced v0.
 
 ## Evaluating models
 

@@ -1,0 +1,519 @@
+{
+ "$defs": {
+  "ContextDependency": {
+   "properties": {
+    "atom": {
+     "description": "Canonical SQL atom this turn's gold SQL needs but its utterance does not state, e.g. \"where:country.continent = 'asia'\".",
+     "title": "Atom",
+     "type": "string"
+    },
+    "origin_turn": {
+     "description": "Turn where the atom was introduced (last restated) in this thread.",
+     "title": "Origin Turn",
+     "type": "integer"
+    },
+    "distance": {
+     "description": "turn_index - origin_turn: how far back the needed context is.",
+     "title": "Distance",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "atom",
+    "origin_turn",
+    "distance"
+   ],
+   "title": "ContextDependency",
+   "type": "object"
+  },
+  "GeneratorInfo": {
+   "properties": {
+    "model": {
+     "description": "provider:model spec that wrote the utterances and SQL.",
+     "title": "Model",
+     "type": "string"
+    },
+    "seed": {
+     "description": "Seed of the session planner (with db_id and dials it reproduces the plan).",
+     "title": "Seed",
+     "type": "integer"
+    },
+    "repairs": {
+     "description": "Total turn repairs in this conversation.",
+     "title": "Repairs",
+     "type": "integer"
+    },
+    "chunk_retries": {
+     "description": "Chunks regenerated from scratch.",
+     "title": "Chunk Retries",
+     "type": "integer"
+    },
+    "usage": {
+     "$ref": "#/$defs/Usage"
+    }
+   },
+   "required": [
+    "model",
+    "seed",
+    "repairs",
+    "chunk_retries"
+   ],
+   "title": "GeneratorInfo",
+   "type": "object"
+  },
+  "GroundTruthAtoms": {
+   "properties": {
+    "entities": {
+     "description": "Atoms NEW at this turn that name tables, projections, grouping or ordering (table:, select:, group:, order:).",
+     "items": {
+      "type": "string"
+     },
+     "title": "Entities",
+     "type": "array"
+    },
+    "logic": {
+     "description": "Atoms NEW at this turn that constrain rows (where:, having:, join:, limit:, distinct, setop:).",
+     "items": {
+      "type": "string"
+     },
+     "title": "Logic",
+     "type": "array"
+    }
+   },
+   "required": [
+    "entities",
+    "logic"
+   ],
+   "title": "GroundTruthAtoms",
+   "type": "object"
+  },
+  "PlanInfo": {
+   "properties": {
+    "dials": {
+     "additionalProperties": true,
+     "description": "Difficulty settings used by the planner (num_turns, rates, ...).",
+     "title": "Dials",
+     "type": "object"
+    },
+    "threads": {
+     "items": {
+      "$ref": "#/$defs/ThreadInfo"
+     },
+     "title": "Threads",
+     "type": "array"
+    }
+   },
+   "required": [
+    "dials",
+    "threads"
+   ],
+   "title": "PlanInfo",
+   "type": "object"
+  },
+  "ResultDependency": {
+   "properties": {
+    "value": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "integer"
+      },
+      {
+       "type": "number"
+      }
+     ],
+     "description": "Literal in this turn's SQL that comes from an earlier RESULT, not from any earlier SQL or from the utterance.",
+     "title": "Value"
+    },
+    "origin_turn": {
+     "description": "Turn whose displayed result contains the value.",
+     "title": "Origin Turn",
+     "type": "integer"
+    },
+    "row": {
+     "description": "0-based row of the value in that result preview.",
+     "title": "Row",
+     "type": "integer"
+    },
+    "column": {
+     "description": "Result column holding the value.",
+     "title": "Column",
+     "type": "string"
+    },
+    "distance": {
+     "description": "turn_index - origin_turn.",
+     "title": "Distance",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "value",
+    "origin_turn",
+    "row",
+    "column",
+    "distance"
+   ],
+   "title": "ResultDependency",
+   "type": "object"
+  },
+  "ResultInfo": {
+   "description": "The tool output of the gold query: what the analyst saw before the next turn.",
+   "properties": {
+    "num_rows": {
+     "description": "Rows returned by the gold SQL (always > 0 for v1 SQL turns).",
+     "title": "Num Rows",
+     "type": "integer"
+    },
+    "columns": {
+     "description": "Result column names, as SQLite reports them.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Columns",
+     "type": "array"
+    },
+    "rows": {
+     "description": "First rows of the result (the preview shown in the conversation).",
+     "items": {
+      "items": {},
+      "type": "array"
+     },
+     "title": "Rows",
+     "type": "array"
+    },
+    "hash": {
+     "description": "Order-insensitive hash of all result rows, for quick execution matching.",
+     "title": "Hash",
+     "type": "string"
+    }
+   },
+   "required": [
+    "num_rows",
+    "columns",
+    "rows",
+    "hash"
+   ],
+   "title": "ResultInfo",
+   "type": "object"
+  },
+  "ThreadInfo": {
+   "properties": {
+    "tables": {
+     "description": "Tables of the thread; primary first, optional FK partner second.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Tables",
+     "type": "array"
+    },
+    "join_on": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Join condition between the two tables, if any.",
+     "title": "Join On"
+    }
+   },
+   "required": [
+    "tables",
+    "join_on"
+   ],
+   "title": "ThreadInfo",
+   "type": "object"
+  },
+  "Turn": {
+   "properties": {
+    "turn_index": {
+     "description": "0-based position in the conversation.",
+     "title": "Turn Index",
+     "type": "integer"
+    },
+    "turn_type": {
+     "description": "Planned discourse move: new_thread, refine, override (change an existing constraint), drop (remove one), return (restore an earlier thread state) or chitchat (no data request).",
+     "enum": [
+      "new_thread",
+      "refine",
+      "override",
+      "drop",
+      "return",
+      "chitchat"
+     ],
+     "title": "Turn Type",
+     "type": "string"
+    },
+    "thread_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Topic thread (index into plan.threads); null for chitchat.",
+     "title": "Thread Id"
+    },
+    "return_to_turn": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "For return turns: the earlier turn whose state is restored.",
+     "title": "Return To Turn"
+    },
+    "user_query": {
+     "description": "The analyst's utterance.",
+     "title": "User Query",
+     "type": "string"
+    },
+    "sql_query": {
+     "description": "Gold SQLite query (complete, self-contained); empty for chitchat.",
+     "title": "Sql Query",
+     "type": "string"
+    },
+    "is_chitchat": {
+     "description": "True if the turn requests no data.",
+     "title": "Is Chitchat",
+     "type": "boolean"
+    },
+    "has_elliptical_ref": {
+     "description": "LLM's label: the utterance relies on earlier turns.",
+     "title": "Has Elliptical Ref",
+     "type": "boolean"
+    },
+    "planned_elliptical": {
+     "description": "Planner's instruction: this turn was asked to be elliptical.",
+     "title": "Planned Elliptical",
+     "type": "boolean"
+    },
+    "planned_op": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Planner's hint for the kind of edit (filter, aggregate, join, ...).",
+     "title": "Planned Op"
+    },
+    "ground_truth_atoms": {
+     "$ref": "#/$defs/GroundTruthAtoms",
+     "description": "Atoms introduced at this turn (not inherited)."
+    },
+    "required_context": {
+     "description": "LLM-listed SQL fragments from earlier turns, kept only if they really occur in earlier gold SQL.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Required Context",
+     "type": "array"
+    },
+    "state_atoms": {
+     "description": "All canonical atoms of the gold SQL (the dialogue state).",
+     "items": {
+      "type": "string"
+     },
+     "title": "State Atoms",
+     "type": "array"
+    },
+    "context_dependencies": {
+     "description": "Deterministic: inherited atoms the utterance does not restate, with origin and distance.",
+     "items": {
+      "$ref": "#/$defs/ContextDependency"
+     },
+     "title": "Context Dependencies",
+     "type": "array"
+    },
+    "is_topic_switch": {
+     "description": "Deterministic: the thread differs from the previous SQL turn's.",
+     "title": "Is Topic Switch",
+     "type": "boolean"
+    },
+    "is_return": {
+     "description": "Deterministic: re-enters a thread left earlier.",
+     "title": "Is Return",
+     "type": "boolean"
+    },
+    "result_ref_turn": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Planned result reference: the turn whose result this turn points at.",
+     "title": "Result Ref Turn"
+    },
+    "result_dependencies": {
+     "description": "Verified: values taken from an earlier tool output.",
+     "items": {
+      "$ref": "#/$defs/ResultDependency"
+     },
+     "title": "Result Dependencies",
+     "type": "array"
+    },
+    "result": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ResultInfo"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Gold tool output (preview); null for chitchat."
+    },
+    "repairs": {
+     "description": "Repair rounds this turn needed during generation.",
+     "title": "Repairs",
+     "type": "integer"
+    },
+    "repair_log": {
+     "description": "Verifier codes that triggered each repair (empty_result, noop_edit, ...).",
+     "items": {
+      "type": "string"
+     },
+     "title": "Repair Log",
+     "type": "array"
+    },
+    "flags": {
+     "description": "Quality warnings, e.g. planned_elliptical_without_required_context.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Flags",
+     "type": "array"
+    }
+   },
+   "required": [
+    "turn_index",
+    "turn_type",
+    "thread_id",
+    "return_to_turn",
+    "user_query",
+    "sql_query",
+    "is_chitchat",
+    "has_elliptical_ref",
+    "planned_elliptical",
+    "planned_op",
+    "ground_truth_atoms",
+    "required_context",
+    "state_atoms",
+    "context_dependencies",
+    "is_topic_switch",
+    "is_return",
+    "result",
+    "repairs",
+    "flags"
+   ],
+   "title": "Turn",
+   "type": "object"
+  },
+  "Usage": {
+   "properties": {
+    "calls": {
+     "default": 0,
+     "description": "API calls made for this conversation (cache hits excluded).",
+     "title": "Calls",
+     "type": "integer"
+    },
+    "input_tokens": {
+     "default": 0,
+     "description": "Prompt tokens billed for this conversation.",
+     "title": "Input Tokens",
+     "type": "integer"
+    },
+    "output_tokens": {
+     "default": 0,
+     "description": "Completion tokens (incl. reasoning) billed for this conversation.",
+     "title": "Output Tokens",
+     "type": "integer"
+    },
+    "cost_usd": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "input/output tokens x the configured price; null if the model has no price in the config.",
+     "title": "Cost Usd"
+    }
+   },
+   "title": "Usage",
+   "type": "object"
+  }
+ },
+ "properties": {
+  "conversation_id": {
+   "description": "Unique id, e.g. LoCoSQL_0042.",
+   "title": "Conversation Id",
+   "type": "string"
+  },
+  "version": {
+   "description": "Dataset format version.",
+   "title": "Version",
+   "type": "string"
+  },
+  "db_id": {
+   "description": "Spider/CoSQL database the conversation queries.",
+   "title": "Db Id",
+   "type": "string"
+  },
+  "split": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "dev or test; assigned per database so splits share no DB.",
+   "title": "Split"
+  },
+  "generator": {
+   "$ref": "#/$defs/GeneratorInfo"
+  },
+  "plan": {
+   "$ref": "#/$defs/PlanInfo"
+  },
+  "turns": {
+   "items": {
+    "$ref": "#/$defs/Turn"
+   },
+   "title": "Turns",
+   "type": "array"
+  }
+ },
+ "required": [
+  "conversation_id",
+  "version",
+  "db_id",
+  "generator",
+  "plan",
+  "turns"
+ ],
+ "title": "Conversation",
+ "type": "object"
+}

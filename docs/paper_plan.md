@@ -16,7 +16,7 @@ Companion docs: [story.md](story.md) (narrative and claims), [figures_tables.md]
 | Repo cleanup, license (MIT code, CC BY-SA 4.0 data) | ✅ |
 | Provider-agnostic LLM layer (`locosql/llm.py`) | ✅ (OpenAI, Anthropic, Gemini, OpenAI-compatible hosts, Ollama/vLLM, LiteLLM) |
 | Canonical SQL atomizer and state analysis (`atoms.py`, `state.py`) | ✅ (99.9% of CoSQL dev parses) |
-| v1 generator: plan-then-realize, value-grounded, validated (`locosql/generation`) | ✅ code + offline test · ⏳ pilot with a real model |
+| v1 generator: planned sessions, column/value and verified-filter grounding, tool outputs + result references, execution verifier, YAML configs with a USD cap (`locosql/generator`) | ✅ code + offline tests · ⏳ pilot with a real model ($1 cap) |
 | Comparison datasets in `data/external` (CoSQL, SParC, MMSQL, LiC, BIRD-Interact, DySQL, LoCoMo) | ✅ |
 | Table 1, uniform statistics (`locosql.analysis.dataset_metrics`) | ✅ v0 · ⏳ v1 |
 | Evaluation harness: 7 strategies; EX@position, EX@distance, stale-filter rate, SCR vs. LLM judge | ✅ code + offline tests · ⏳ runs |
@@ -199,6 +199,6 @@ The ΔEX measures distractor cost.
 
 ## 8. Immediate next steps
 1. Add `OPENAI_API_KEY` to `.env` (gitignored), then run the pilot:
-   `python -m locosql.generation.cli --model openai:<model> --n 10 --out data/locosql/v1/pilot.jsonl --workers 4`
+   `python -m locosql.generator.cli run --config locosql/generator/configs/pilot.yaml` (run `estimate` and `preview` first)
 2. Read the pilot conversations, then launch the full run.
 3. Choose the evaluation model list (2 open-weight, 2–3 API models from families other than the generator).

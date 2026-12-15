@@ -1,0 +1,8 @@
+# Free local generation with any Ollama model (no budget needed). Quality depends heavily on the model.
+model: ollama:qwen3:32b
+output: data/locosql/v1/local_ollama.jsonl
+n: 2
+lengths: [20]
+workers: 1
+generation:
+  temperature: 0.7

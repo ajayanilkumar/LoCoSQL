@@ -20,6 +20,7 @@ dependencies = [
     "rank_bm25>=0.2.2",
     "openai>=1.40",
     "tabulate>=0.9",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -32,7 +33,7 @@ dev       = ["pytest>=8.0", "ruff>=0.5"]
 all       = ["locosql[anthropic,gemini,litellm,figures,hf,dev]"]
 
 [project.scripts]
-locosql-generate = "locosql.generation.cli:main"
+locosql-generate = "locosql.generator.cli:main"
 locosql-eval     = "locosql.eval.cli:main"
 
 [tool.hatch.build.targets.wheel]

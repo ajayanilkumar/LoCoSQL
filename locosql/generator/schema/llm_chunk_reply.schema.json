@@ -1,0 +1,64 @@
+{
+ "$defs": {
+  "TurnDraft": {
+   "additionalProperties": false,
+   "description": "One planned turn, written by the LLM.",
+   "properties": {
+    "turn_index": {
+     "description": "Index of the planned turn this entry realizes (copy it from the plan).",
+     "title": "Turn Index",
+     "type": "integer"
+    },
+    "user_query": {
+     "description": "The analyst's utterance: natural business language, 4-25 words, no table/column identifiers or SQL words.",
+     "title": "User Query",
+     "type": "string"
+    },
+    "sql_query": {
+     "description": "Complete, self-contained SQLite query for the conversation state after this turn, including inherited constraints. Empty string for chitchat.",
+     "title": "Sql Query",
+     "type": "string"
+    },
+    "has_elliptical_ref": {
+     "description": "True if the utterance can only be understood from earlier turns (pronouns, ellipsis, unstated inherited values).",
+     "title": "Has Elliptical Ref",
+     "type": "boolean"
+    },
+    "required_context": {
+     "description": "SQL fragments from EARLIER turns' SQL that this SQL needs and the utterance does not restate. Empty for new_thread and chitchat.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Required Context",
+     "type": "array"
+    }
+   },
+   "required": [
+    "turn_index",
+    "user_query",
+    "sql_query",
+    "has_elliptical_ref",
+    "required_context"
+   ],
+   "title": "TurnDraft",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Reply to a chunk prompt: the next planned turns, in order.",
+ "properties": {
+  "turns": {
+   "description": "Exactly one entry per planned turn of this chunk, in order.",
+   "items": {
+    "$ref": "#/$defs/TurnDraft"
+   },
+   "title": "Turns",
+   "type": "array"
+  }
+ },
+ "required": [
+  "turns"
+ ],
+ "title": "ChunkDraft",
+ "type": "object"
+}
